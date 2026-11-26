@@ -1,3 +1,10 @@
+# SUPERSEDED
+
+This report describes the v0.4 tree. Do not treat it as the current result.
+Its limiter still scanned a past window, and a later measurement of that
+approach did not hold FFmpeg true peak at -2.0 dBTP. The v0.4 note that a
+-1.90 dBTP figure passed a -2.0 ceiling was wrong. See `VALIDATION.md`.
+
 # Validation Report — OBS Voice Match Plugin v0.4
 
 ## Executive Summary

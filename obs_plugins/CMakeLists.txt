@@ -1,0 +1,22 @@
+cmake_minimum_required(VERSION 3.16)
+project(voice-match-cli LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+add_executable(voice-match cli/main.cpp core/src/vm_api.cpp)
+target_include_directories(voice-match PRIVATE core/include core/src)
+target_compile_definitions(voice-match PRIVATE _USE_MATH_DEFINES)
+if(WIN32)
+  target_compile_definitions(voice-match PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+else()
+  target_link_libraries(voice-match PRIVATE pthread m)
+endif()
+
+add_executable(vm_tests tests/test_main.cpp core/src/vm_api.cpp)
+target_include_directories(vm_tests PRIVATE core/include core/src)
+target_compile_definitions(vm_tests PRIVATE _USE_MATH_DEFINES)
+if(NOT WIN32)
+  target_link_libraries(vm_tests PRIVATE pthread m)
+endif()

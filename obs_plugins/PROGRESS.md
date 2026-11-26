@@ -1,32 +1,17 @@
-# Engineering Progress Log
+# Progress
 
-## 2026-11-26 — Initial Implementation
+## 2026-11-26 — 0.5.0 core, filters, scripts
 
-### Subjects Executed
-1. ✅ Python offline renderer (voice_match_render.py)
-2. ✅ Lua isolation script (voice_isolation.lua)
-3. ✅ C plugin source (vm_filter.c)
-4. ✅ Reference profile (Zoom-H1n-Voice-Reference.json)
-5. ✅ Validation report
+Shipped from this Linux sandbox (g++ 12.2, no CMake, no libobs, no Visual Studio):
 
-### Files Created
-- `obs_plugins/voice-match/voice_match_render.py`
-- `obs_plugins/voice-isolation/voice_isolation.lua`
-- `obs_plugins/voice-match-plugin/src/vm_filter.c`
-- `obs_plugins/voice-match-plugin/src/plugin-main.c`
-- `obs_plugins/voice-match-plugin/src/vmcore/profile.c`
-- `obs_plugins/voice-match-plugin/src/vmcore/profile.h`
-- `obs_plugins/voice-match-plugin/CMakeLists.txt`
-- `obs_plugins/reference/Zoom-H1n-Voice-Reference.json`
-- `obs_plugins/validation/VALIDATION-REPORT-v0.4.md`
-- `obs_plugins/README.md`
+- Shared C++ core and `voice-match` CLI. `make test` passed, including an independent FFmpeg ebur128 check. `make asan` passed on the same sources.
+- Legacy absolute-magnitude limiter reproduced: sample peak −2.00 dBFS, FFmpeg true peak +1.00 dBTP on the 12 kHz, phase π/4, faded counterexample. The new limiter's worst non-silence FFmpeg true peak on the regression set was −2.10 dBTP with the detector aimed at −3.2 dBTP. An internal target of −2.3 was measured and was not enough. This is not a proof for arbitrary input.
+- Plugin sources `voice_match_h1n` and `voice_isolation_spectral` compile and their callbacks run against a stub libobs (`make host`). That binary is not an OBS plugin and was not loaded by OBS.
+- Lua RNNoise controller, Lua relearn hotkey, Python APPROXIMATE stock chain, `install.ps1` / `uninstall.ps1`. The installer refuses to invent a DLL.
+- GitHub Actions workflow: Ubuntu `make test` + `make host`, Windows template build. The Windows DLL exists only after that job succeeds.
 
-### Known Blockers
-- **No CMake/MSBuild/gcc**: Cannot compile native plugin on this machine
-- **No OBS SDK headers**: Cannot link against libobs
+Not done, and not claimed:
 
-### Next Steps
-1. Move to machine with full OBS build environment
-2. Compile and test plugin
-3. Run acceptance matrix from AGENTS.md
-4. Commit to GitHub obs branch
+- No real H1n, USB, headset, or laptop WAV. Synthetic speech render is not that test.
+- No listening test, no OBS log, no capture parity, no 8-hour soak, no CPU/dropout figures from a live mix.
+- Reference SHA-256 checked: `62301ba7068fb83ca90424eed8ba3f14e2be97f9c79c89f551334ace553eab68`.

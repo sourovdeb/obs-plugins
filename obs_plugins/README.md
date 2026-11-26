@@ -1,88 +1,66 @@
-# Voice Match OBS Plugin — Engineering Handover v0.4
+# Voice Match and Voice Isolation — 0.5.0
 
-## Overview
+Two OBS audio filters and one shared C++ core.
 
-Two OBS audio filters for Windows x64:
-1. **Voice Match** — three sliders (Depth, Presence, Control) to match mic audio to Zoom H1n reference
-2. **Voice Isolation** — one toggle to keep speech, remove steady noise via RNNoise
+| Filter id | What it is |
+|---|---|
+| `voice_match_h1n` | Three integer sliders: Depth 75, Presence 75, Control 45. 0 is zero correction for that group, not bypass. Loudness and the ceiling stay on. |
+| `voice_isolation_spectral` | One filter, no sliders. Fixed spectral speech enhancer. Not speaker separation. |
 
-Both share a native C DSP engine. Python controller handles offline rendering.
+OBS's eye is the host bypass. It skips the audio callback, so it also skips the sync-offset update. Stacking both filters on one source shares a single OBS sync offset: the second filter will not overwrite a non-zero offset.
 
-## Architecture
+Output ceiling is always **−2.0 dBTP**. The default loudness target is **−17.92 LUFS** from `reference/Zoom-H1n-Voice-Reference.json` (SHA-256 `62301ba7068fb83ca90424eed8ba3f14e2be97f9c79c89f551334ace553eab68`). `--user-measurement` selects −17.70 LUFS. It does not relax the ceiling.
 
+The DSP is `core/`. The CLI and the plugin both call it. There is no second copy of the limiter or the loudness meter.
+
+## CLI
+
+```text
+voice-match profile --input in.wav --output profile.json
+voice-match plan    --input in.wav --output plan.json
+voice-match render  --input in.wav --output out.wav --report report.json
+voice-match verify  --input out.wav --report report.json
 ```
-OBS Audio Pipeline:
-  Source → [Isolation filter] → [Voice Match filter] → Mix
-                                    │
-                                    └── DSP Chain:
-                                          1. HPF 70 Hz
-                                          2. EQ cascade (body/mud/presence/air)
-                                          3. Compressor (linked RMS, 12/120ms)
-                                          4. Loudness lander (-17.92 LUFS target)
-                                          5. True-peak limiter (-2.0 dBTP ceiling)
-```
 
-## Files
+Exit 0 when the file meets the targets, 3 when it does not, 1 on I/O failure, 2 on usage. On Windows the CLI does not shell out to FFmpeg, so the FFmpeg fields in the report stay empty. The limiter itself still runs.
 
-| Path | Purpose |
-|------|---------|
-| `voice-match-plugin/src/vm_filter.c` | Main filter implementation |
-| `voice-match-plugin/src/plugin-main.c` | Plugin entry point |
-| `voice-match-plugin/src/vmcore/profile.{h,c}` | Reference profile |
-| `voice-match-plugin/CMakeLists.txt` | Build configuration |
-| `voice-match/voice_match_render.py` | Python offline renderer |
-| `voice-isolation/voice_isolation.lua` | OBS Lua script |
-| `reference/Zoom-H1n-Voice-Reference.json` | Target profile |
-
-## Building
-
-Requires:
-- CMake 3.16+
-- OBS Studio source (for libobs headers)
-- Visual Studio 2022 or MinGW-w64
-- OBS SDK installed
+Build the CLI without OBS:
 
 ```bash
-cmake -B build -S . -G "Visual Studio 17 2022" -A x64
-cmake --build build --config Release
+make -C obs_plugins
+# or
+cmake -S obs_plugins -B obs_plugins/build-cli
+cmake --build obs_plugins/build-cli --config Release
 ```
 
-Output: `build/bin/64bit/voice-match.dll`
+## OBS plugin
 
-Install to: `C:\Program Files\obs-studio\obs-plugins\64bit\`
+The plugin project is the official OBS 31.1.1 template plus `plugin/src/*.cpp` and `core/src/vm_api.cpp`. It is built by that template's Windows script, which compiles OBS. This sandbox has no Visual Studio, CMake, or libobs, so it does not contain a DLL.
 
-## Reference Contract
-
-| Parameter | Target |
-|-----------|--------|
-| Integrated loudness | -17.92 LUFS |
-| True-peak ceiling | -2.0 dBTP |
-| Internal limiter | -2.3 dBTP |
-| Loudness tolerance | ±0.25 LU (offline) |
-| Tone MAE | ≤2 dB |
-| 3.2–4.48 kHz residual | ≤2 dB |
-| Match latency | ≤15 ms |
-| Isolation latency | ≤60 ms |
-
-## Known Limitations
-
-1. **No build toolchain on this machine** — C plugins cannot be compiled here. Source is complete but untested for compilation.
-2. **RNNoise integration** — Uses OBS's built-in suppression; custom DeepFilterNet not yet integrated.
-3. **Live loudness metering** — Approximate via RMS; not BS.1770-compliant in real-time.
-
-## Validation
-
-Run the Python renderer against test audio:
-```bash
-python voice_match_render.py input.wav --output matched.wav --json report.json
+```powershell
+$env:CI = "true"
+pwsh obs_plugins/plugin/.github/scripts/Build-Windows.ps1
+pwsh obs_plugins/packaging/install.ps1
 ```
 
-Check output against reference measurements.
+`install.ps1` copies a DLL that is already on disk. If it cannot find one, it exits. It does not write a placeholder.
 
-## Commit History
+GitHub Actions on the `obs` branch runs `make test` and `make host` on Ubuntu, and the Windows script above. A green Windows job is what produces `voice-match-h1n.dll`.
 
-See git log for engineering iterations.
+## Scripts
 
----
+| File | Role |
+|---|---|
+| `scripts/isolate_voice.lua` | Adds stock `noise_suppress_filter` method `rnnoise`, or removes it. Refuses to stack that on an enabled `voice_isolation_spectral`. Uses `bit.band`. Releases every source list and every `obs_get_source_by_name` reference once. |
+| `scripts/voice_match.lua` | Relearn hotkey for the native filter. Does not read audio. |
+| `scripts/voice_match.py` | **APPROXIMATE.** Neutral stock EQ, compressor, gain and limiter, and only if the native filter is absent. Not a true-peak limiter and not an H1n match. |
 
-**Status**: Source complete. Compilation blocked: no CMake/MSBuild/gcc available on build host.
+Load the Lua files from Tools → Scripts. Do not pass live audio through the Python script.
+
+## What was measured here
+
+See [validation/VALIDATION.md](validation/VALIDATION.md). Short version: the core's tests, an ASan/UBSan run, and a host link of the filter sources against a stub `obs-module.h` passed on this machine. That host binary is not an OBS plugin. No H1n / USB / headset / laptop WAV was in the handoff, so there is no claim that a real microphone was matched. No listening test. No OBS process. No 8-hour soak.
+
+## License
+
+GPL-2.0-or-later, because the plugin links libobs. See `LICENSE`.

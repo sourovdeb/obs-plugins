@@ -1,0 +1,52 @@
+name: obs plugins
+
+on:
+  push:
+    branches: [obs]
+    paths:
+      - "obs_plugins/**"
+      - ".github/workflows/obs-plugins.yml"
+  workflow_dispatch:
+
+jobs:
+  dsp-tests:
+    name: DSP tests (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: sudo apt-get update && sudo apt-get install -y g++ make ffmpeg python3 python3-numpy
+      - name: Core tests and host link
+        working-directory: obs_plugins
+        run: make test && make host
+
+  windows-plugin:
+    name: Windows plugin and CLI
+    runs-on: windows-2022
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build OBS plugin
+        shell: pwsh
+        run: |
+          $env:CI = "true"
+          ./obs_plugins/plugin/.github/scripts/Build-Windows.ps1
+      - name: Package plugin
+        shell: pwsh
+        run: |
+          $env:CI = "true"
+          ./obs_plugins/plugin/.github/scripts/Package-Windows.ps1
+      - name: Build standalone CLI
+        shell: pwsh
+        run: |
+          cmake -S obs_plugins -B obs_plugins/build-cli -G "Visual Studio 17 2022" -A x64
+          cmake --build obs_plugins/build-cli --config Release --target voice-match
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: voice-match-windows
+          path: |
+            obs_plugins/plugin/release/*.zip
+            obs_plugins/build-cli/Release/voice-match.exe
+          if-no-files-found: error

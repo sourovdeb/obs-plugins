@@ -4,6 +4,9 @@
 *.so
 *.dylib
 build/
+build_*/
+build-cli/
+release/
 cmake-build-*/
 
 # Python
