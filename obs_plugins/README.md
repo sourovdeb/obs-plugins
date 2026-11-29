@@ -1,5 +1,7 @@
 # Voice Match and Voice Isolation — 0.5.0
 
+This repository, [sourovdeb/obs-plugins](https://github.com/sourovdeb/obs-plugins), is the living home for these plugins.
+
 Two OBS audio filters and one shared C++ core.
 
 | Filter id | What it is |
@@ -47,6 +49,17 @@ pwsh obs_plugins/packaging/install.ps1
 
 GitHub Actions on the `obs` branch runs `make test` and `make host` on Ubuntu, and the Windows script above. A green Windows job is what produces `voice-match-h1n.dll`.
 
+### Manual Windows install
+
+If you already have `voice-match-h1n.dll` (for example from a CI artifact):
+
+1. Close OBS Studio.
+2. Copy the `.dll` into `C:\Program Files\obs-studio\obs-plugins\64bit\` (or the same path under `%PROGRAMFILES%\obs-studio\` on a per-user layout).
+3. Copy data files into `C:\Program Files\obs-studio\data\obs-plugins\voice-match-h1n\`.
+4. Restart OBS. The filters appear on a source under **Filters**.
+
+Lua scripts can also be copied into `%APPDATA%\obs-studio\scripts\` and added from **Tools → Scripts**.
+
 ## Scripts
 
 | File | Role |
@@ -60,6 +73,17 @@ Load the Lua files from Tools → Scripts. Do not pass live audio through the Py
 ## What was measured here
 
 See [validation/VALIDATION.md](validation/VALIDATION.md). Short version: the core's tests, an ASan/UBSan run, and a host link of the filter sources against a stub `obs-module.h` passed on this machine. That host binary is not an OBS plugin. No H1n / USB / headset / laptop WAV was in the handoff, so there is no claim that a real microphone was matched. No listening test. No OBS process. No 8-hour soak.
+
+## Earlier collection notes
+
+v0.3 blueprints and the 2026-11-25 validation report are already in this tree:
+
+- [`legacy/obs/obs/blueprints/voice-match-blueprint.json`](../legacy/obs/obs/blueprints/voice-match-blueprint.json) (v0.3) and [`legacy/obs/obs/attachments/voice-match-blueprint.json`](../legacy/obs/obs/attachments/voice-match-blueprint.json) (v0.1 draft)
+- [`legacy/obs/obs/blueprints/voice-isolation-blueprint.md`](../legacy/obs/obs/blueprints/voice-isolation-blueprint.md) (v0.3)
+- [`validation/LEGACY-VALIDATION-REPORT.md`](validation/LEGACY-VALIDATION-REPORT.md) (same text as the 2026-11-25 report)
+- [`reference/Zoom-H1n-Voice-Reference.json`](reference/Zoom-H1n-Voice-Reference.json) (current H1n reference)
+
+Install and design notes from the earlier private collection are under [`docs/history/`](../docs/history/).
 
 ## License
 
