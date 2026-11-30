@@ -1,290 +1,302 @@
--- Voice Engine 0.6
--- This script does not read PCM and cannot run the lav DSP.
--- If voice_match_h1n is installed, Apply creates that filter and, when asked,
--- voice_isolation_spectral. Stock OBS filters are an APPROXIMATE fallback
--- only, and the log says so. Do not stack RNNoise on the spectral isolator.
---
--- Reference ownership: obs_enum_sources and obs_source_enum_filters return
--- lists (release once). obs_get_source_by_name and obs_source_get_filter_by_name
--- each return one strong reference (release once).
+-- Voice Engine 1.1. Stock OBS filters only. This file does not run the lav DSP.
+-- The native filter voice_match_h1n on branch lav-clean-0.6 does: plosive duck,
+-- 6.8 kHz de-esser, and a gentle expander, on Depth / Presence / Control.
+-- Use this script only when that DLL is not installed. Do not stack it on the DLL.
 
+-- Voice Engine 1.1. Uses OBS's built-in filters.
 local obs = obslua
-local bitlib = require("bit")
+local owner_key = "sourovdeb.voice_engine.stage"
+local status = "Choose your lav source and click Apply."
+local cfg
 
-local NATIVE_ISO = "voice_isolation_spectral"
-local NATIVE_MATCH = "voice_match_h1n"
-local NAME_ISO = "VE Native Isolation"
-local NAME_MATCH = "VE Native Match"
-local STOCK = {
-	"VE 01 - Isolation",
-	"VE 02 - Tone",
-	"VE 03 - Control",
-	"VE 04 - Gain",
-	"VE 05 - Limiter",
-}
-local TARGET = -17.92
-local AUDIO_FLAG = obs.OBS_SOURCE_AUDIO or 2
-
-local cfg = {
-	source = "",
-	depth = 75,
-	presence = 75,
-	control = 45,
-	isolation = true,
-	measured = "",
+local stages = {
+    { key = "noise", name = "Voice Engine | 01 Noise Suppression", id = "noise_suppress_filter_v2" },
+    { key = "tone", name = "Voice Engine | 02 Tone", id = "basic_eq_filter" },
+    { key = "comp", name = "Voice Engine | 03 Compressor", id = "compressor_filter" },
+    { key = "trim", name = "Voice Engine | 04 Output Trim", id = "gain_filter" },
+    { key = "limit", name = "Voice Engine | 05 Limiter", id = "limiter_filter" },
 }
 
-local function log(text)
-	obs.script_log(obs.LOG_INFO, "[Voice Engine] " .. text)
+local controls = {
+    { key = "body", label = "Body / lows (dB)", default = 1.5, min = -4, max = 4, step = 0.5 },
+    { key = "mid", label = "Midrange (dB)", default = 0, min = -3, max = 3, step = 0.5 },
+    { key = "high", label = "Highs (dB)", default = 0, min = -4, max = 4, step = 0.5 },
+    { key = "ratio", label = "Compression ratio (1 = off)", default = 2, min = 1, max = 4, step = 0.1 },
+    { key = "threshold", label = "Compression threshold (dBFS)", default = -18, min = -36, max = -8, step = 1 },
+    { key = "trim", label = "Output trim (dB)", default = 0, min = -12, max = 6, step = 0.5 },
+}
+
+local by_key = {}
+local reserved_names = {}
+local conflicts = {
+    noise_suppress_filter = true, noise_gate_filter = true,
+    expander_filter = true, upward_compressor_filter = true,
+    voice_match_h1n = true, voice_isolation_spectral = true,
+}
+for _, stage in ipairs(stages) do
+    by_key[stage.key] = stage
+    reserved_names[stage.name] = stage
+    conflicts[stage.id] = true
 end
 
-local function clamp(v, a, b)
-	return math.max(a, math.min(b, v))
+local function fail(message)
+    error(message, 0)
 end
 
-local function id_known(id)
-	local name = obs.obs_source_get_display_name(id)
-	return name ~= nil and name ~= ""
+local function is_audio_input(source)
+    local flag = obs.OBS_SOURCE_AUDIO
+    return obs.obs_source_get_type(source) == obs.OBS_SOURCE_TYPE_INPUT
+        and math.floor(obs.obs_source_get_output_flags(source) / flag) % 2 == 1
 end
 
-local function release_filter(filter)
-	if filter ~= nil then
-		obs.obs_source_release(filter)
-	end
+local function owned_stage(filter)
+    local settings = obs.obs_source_get_private_settings(filter)
+    if not settings then return nil end
+    local stage = by_key[obs.obs_data_get_string(settings, owner_key)]
+    obs.obs_data_release(settings)
+    if stage and obs.obs_source_get_id(filter) == stage.id then
+        return stage
+    end
 end
 
-local function with_source(fn)
-	if cfg.source == "" then
-		log("Select a microphone first.")
-		return false
-	end
-	local src = obs.obs_get_source_by_name(cfg.source)
-	if src == nil then
-		log("Source not found: " .. cfg.source)
-		return false
-	end
-	local ok, err = pcall(fn, src)
-	obs.obs_source_release(src)
-	if not ok then
-		log("ERROR: " .. tostring(err))
-	end
-	return false
+local function inspect(filters)
+    local existing = {}
+    local external_noise
+    for _, filter in ipairs(filters) do
+        local stage = owned_stage(filter)
+        local name = obs.obs_source_get_name(filter)
+        local id = obs.obs_source_get_id(filter)
+        if reserved_names[name] and reserved_names[name] ~= stage then
+            fail("Filter name in use: " .. name .. ". Rename it in OBS Filters.")
+        elseif stage then
+            if existing[stage.key] then
+                fail("Duplicate Voice Engine stages. Remove Voice Engine filters and apply again.")
+            end
+            existing[stage.key] = filter
+        elseif obs.obs_source_enabled(filter) then
+            if id == "noise_suppress_filter" or id == by_key.noise.id then
+                external_noise = name
+            elseif conflicts[id] then
+                fail("Disable the existing filter “" .. name .. "” in OBS Filters, then apply again.")
+            end
+        end
+    end
+    if cfg.noise and external_noise then
+        fail("Disable “" .. external_noise .. "” before enabling Voice Engine noise suppression.")
+    end
+    return existing
 end
 
-local function remove_named(src, name)
-	local filter = obs.obs_source_get_filter_by_name(src, name)
-	if filter ~= nil then
-		obs.obs_source_filter_remove(src, filter)
-		release_filter(filter)
-	end
+local function settings_for_stage(values)
+    local settings = obs.obs_data_create()
+    for key, value in pairs(values) do
+        if type(value) == "string" then
+            obs.obs_data_set_string(settings, key, value)
+        elseif key == "attack_time" or key == "release_time" then
+            obs.obs_data_set_int(settings, key, value)
+        else
+            obs.obs_data_set_double(settings, key, value)
+        end
+    end
+    return settings
 end
 
-local function native_iso_enabled(src)
-	local on = false
-	local filters = obs.obs_source_enum_filters(src)
-	if filters ~= nil then
-		for _, filter in ipairs(filters) do
-			if obs.obs_source_get_id(filter) == NATIVE_ISO and obs.obs_source_enabled(filter) then
-				on = true
-			end
-		end
-		obs.source_list_release(filters)
-	end
-	return on
+local function has_rnnoise()
+    local defaults = obs.obs_get_source_defaults(by_key.noise.id)
+    if not defaults then return false end
+    -- OBS v2 defaults to RNNoise on builds that include it, including RNNoise-only builds.
+    local available = obs.obs_data_get_string(defaults, "method") == "rnnoise"
+    obs.obs_data_release(defaults)
+    return available
 end
 
-local function set_fields(settings, values)
-	for k, v in pairs(values) do
-		if type(v) == "string" then
-			obs.obs_data_set_string(settings, k, v)
-		elseif type(v) == "boolean" then
-			obs.obs_data_set_bool(settings, k, v)
-		elseif type(v) == "number" then
-			if k == "depth" or k == "presence" or k == "control" or k == "attack_time" or k == "release_time" then
-				obs.obs_data_set_int(settings, k, math.floor(v + 0.5))
-			else
-				obs.obs_data_set_double(settings, k, v)
-			end
-		end
-	end
+local function add_filters(source, plan)
+    for _, item in ipairs(plan) do
+        if item.created then
+            obs.obs_source_filter_add(source, item.created)
+            item.attached = obs.obs_source_filter_get_index(source, item.created) >= 0
+            if not item.attached then
+                fail("OBS could not attach " .. item.stage.name .. ".")
+            end
+        end
+    end
 end
 
-local function ensure(src, name, id, values, enabled)
-	local filter = obs.obs_source_get_filter_by_name(src, name)
-	if filter ~= nil and obs.obs_source_get_id(filter) ~= id then
-		release_filter(filter)
-		error("Name collision: " .. name)
-	end
-	local settings = obs.obs_data_create()
-	set_fields(settings, values)
-	if filter == nil then
-		if not id_known(id) then
-			obs.obs_data_release(settings)
-			return nil
-		end
-		filter = obs.obs_source_create_private(id, name, settings)
-		if filter == nil or obs.obs_source_get_id(filter) ~= id then
-			release_filter(filter)
-			obs.obs_data_release(settings)
-			return nil
-		end
-		obs.obs_source_filter_add(src, filter)
-	end
-	obs.obs_source_update(filter, settings)
-	obs.obs_data_release(settings)
-	obs.obs_source_set_enabled(filter, enabled and true or false)
-	if obs.obs_source_filter_set_order ~= nil and obs.OBS_ORDER_MOVE_BOTTOM ~= nil then
-		obs.obs_source_filter_set_order(src, filter, obs.OBS_ORDER_MOVE_BOTTOM)
-	end
-	release_filter(filter)
-	return true
+local function apply(source, filters)
+    local existing = inspect(filters)
+    if cfg.noise and not has_rnnoise() then
+        fail("This OBS build lacks RNNoise. Uncheck Noise suppression and click Apply.")
+    end
+
+    local values = {
+        noise = { method = "rnnoise" },
+        tone = { low = cfg.body, mid = cfg.mid, high = cfg.high },
+        comp = { ratio = cfg.ratio, threshold = cfg.threshold, attack_time = 12,
+            release_time = 120, output_gain = 0, sidechain_source = "none" },
+        trim = { db = cfg.trim },
+        limit = { threshold = -4, release_time = 60 },
+    }
+    local enabled = {
+        noise = cfg.noise,
+        tone = cfg.body ~= 0 or cfg.mid ~= 0 or cfg.high ~= 0,
+        comp = cfg.ratio > 1,
+        trim = cfg.trim ~= 0,
+        limit = true,
+    }
+
+    local plan = {}
+    local ok, err = pcall(function()
+        for _, stage in ipairs(stages) do
+            local filter = existing[stage.key]
+            if enabled[stage.key] or filter then
+                local item = { stage = stage, filter = filter }
+                plan[#plan + 1] = item
+                if enabled[stage.key] then
+                    item.settings = settings_for_stage(values[stage.key])
+                end
+                if not filter then
+                    if not obs.obs_source_get_display_name(stage.id) then
+                        fail("OBS filter unavailable: " .. stage.id .. ".")
+                    end
+                    filter = obs.obs_source_create_private(stage.id, stage.name, item.settings)
+                    item.created = filter
+                    item.filter = filter
+                    if not filter or obs.obs_source_get_id(filter) ~= stage.id then
+                        fail("OBS could not create " .. stage.name .. ".")
+                    end
+                    obs.obs_source_set_enabled(filter, false)
+                    local marker = obs.obs_source_get_private_settings(filter)
+                    if not marker then fail("OBS could not mark " .. stage.name .. ".") end
+                    obs.obs_data_set_string(marker, owner_key, stage.key)
+                    obs.obs_data_release(marker)
+                end
+            end
+        end
+        -- Build and attach disabled stages before touching the previous chain.
+        add_filters(source, plan)
+    end)
+    if ok then
+        for _, item in ipairs(plan) do
+            local key = item.stage.key
+            if item.settings and not item.created then
+                obs.obs_source_update(item.filter, item.settings)
+            end
+            -- OBS applies audio in filter-list order. Moving each stage down
+            -- in plan order puts the limiter after trim and other filters.
+            obs.obs_source_filter_set_order(source, item.filter, obs.OBS_ORDER_MOVE_BOTTOM)
+            obs.obs_source_set_enabled(item.filter, enabled[key])
+        end
+    end
+    for _, item in ipairs(plan) do
+        if item.settings then obs.obs_data_release(item.settings) end
+        if item.created then
+            if not ok and item.attached then obs.obs_source_filter_remove(source, item.created) end
+            obs.obs_source_release(item.created)
+        end
+    end
+    if not ok then fail(err) end
+
+    return string.format("Applied to %s. Trim %+.1f dB. Noise suppression %s.",
+        obs.obs_source_get_name(source), cfg.trim, cfg.noise and "on" or "off")
 end
 
-local function must(src, name, id, values, enabled)
-	if ensure(src, name, id, values, enabled) == nil then
-		error("Filter unavailable: " .. name .. " (" .. id .. ")")
-	end
+local function change_owned(source, filters, remove)
+    local count = 0
+    for _, filter in ipairs(filters) do
+        if owned_stage(filter) then
+            if remove then
+                obs.obs_source_filter_remove(source, filter)
+            else
+                obs.obs_source_set_enabled(filter, false)
+            end
+            count = count + 1
+        end
+    end
+    local name = obs.obs_source_get_name(source)
+    if count == 0 then return "No Voice Engine filters on " .. name .. "." end
+    if remove then return "Removed Voice Engine filters from " .. name .. "." end
+    return "Bypassed on " .. name .. ". Click Apply to restore processing."
 end
 
-local function apply_native(src)
-	for _, name in ipairs(STOCK) do
-		remove_named(src, name)
-	end
-	local iso_state = "off"
-	if id_known(NATIVE_ISO) then
-		must(src, NAME_ISO, NATIVE_ISO, {}, cfg.isolation)
-		iso_state = cfg.isolation and "on" or "present, disabled"
-	elseif cfg.isolation then
-		iso_state = "native isolation missing"
-	end
-	must(src, NAME_MATCH, NATIVE_MATCH, {
-		depth = cfg.depth,
-		presence = cfg.presence,
-		control = cfg.control,
-	}, true)
-	log(string.format(
-		"Native chain on %s. Depth %d, Presence %d, Control %d. Isolation %s.",
-		cfg.source, cfg.depth, cfg.presence, cfg.control, iso_state
-	))
-	log("Order should be isolation, then voice match, then nothing else. Lav guard is inside the DLL: plosive and expander follow Control, de-esser follows Presence. Not a Dolby product. The eye bypass skips the sync-offset update.")
-end
-
-local function apply_stock(src)
-	log("APPROXIMATE. voice_match_h1n is not installed, so the lav DSP is not running. The 3-band EQ cannot put a mud cut at 320 Hz. The limiter is sample-peak at -2 dBFS, not -2 dBTP.")
-	local measured = tonumber(cfg.measured)
-	if measured ~= nil and (measured < -65 or measured > 0) then
-		error("Measured LUFS must be between -65 and 0.")
-	end
-	local gain = 0
-	if measured ~= nil then
-		gain = clamp(TARGET - measured, -12, 12)
-	end
-	local spectral = native_iso_enabled(src)
-	if cfg.isolation and not spectral then
-		local id = id_known("noise_suppress_filter_v2") and "noise_suppress_filter_v2" or "noise_suppress_filter"
-		must(src, STOCK[1], id, { method = "rnnoise" }, true)
-		log("RNNoise is only the fallback. Do not also enable voice_isolation_spectral.")
-	else
-		local filter = obs.obs_source_get_filter_by_name(src, STOCK[1])
-		if filter ~= nil then
-			obs.obs_source_set_enabled(filter, false)
-			release_filter(filter)
-		end
-		if cfg.isolation and spectral then
-			log("Spectral isolation is already on. RNNoise was not added.")
-		end
-	end
-	local depth_db = (cfg.depth / 100.0) * 4.5
-	local presence_db = (cfg.presence / 100.0) * 4.5
-	local ratio = 1.0 + (cfg.control / 100.0) * 2.0
-	must(src, STOCK[2], "basic_eq_filter", { low = depth_db, mid = 0, high = presence_db }, true)
-	must(src, STOCK[3], "compressor_filter", {
-		ratio = ratio,
-		threshold = -18,
-		attack_time = 12,
-		release_time = 120,
-		output_gain = 0,
-		sidechain_source = "none",
-	}, cfg.control > 0)
-	must(src, STOCK[4], "gain_filter", { db = gain }, measured ~= nil)
-	must(src, STOCK[5], "limiter_filter", { threshold = -2, release_time = 60 }, true)
-	log(string.format(
-		"APPROXIMATE on %s: low %.2f dB, high %.2f dB, ratio %.2f, gain %.2f dB. Mid stays 0. Disable any other compressor or limiter on this source, then record a test.",
-		cfg.source, depth_db, presence_db, ratio, gain
-	))
-end
-
-local function apply()
-	return with_source(function(src)
-		if id_known(NATIVE_MATCH) then
-			apply_native(src)
-		else
-			apply_stock(src)
-		end
-	end)
-end
-
-local function remove_filters()
-	return with_source(function(src)
-		remove_named(src, NAME_ISO)
-		remove_named(src, NAME_MATCH)
-		for _, name in ipairs(STOCK) do
-			remove_named(src, name)
-		end
-		log("Voice Engine filters removed from " .. cfg.source)
-	end)
+local function run(props, action)
+    local source, filters
+    local ok, message = pcall(function()
+        if not cfg or cfg.source == "" then fail("Choose your lav source first.") end
+        source = obs.obs_get_source_by_uuid(cfg.source)
+        if not source or not is_audio_input(source) then
+            fail("Audio source unavailable. Reopen Tools > Scripts and select your lav.")
+        end
+        filters = obs.obs_source_enum_filters(source) or {}
+        return action(source, filters)
+    end)
+    if filters then obs.source_list_release(filters) end
+    if source then obs.obs_source_release(source) end
+    status = ok and message or ("Voice Engine: " .. tostring(message))
+    obs.script_log(ok and obs.LOG_INFO or obs.LOG_WARNING, status)
+    obs.obs_property_set_description(obs.obs_properties_get(props, "status"), status)
+    return true
 end
 
 function script_description()
-	return table.concat({
-		"Voice Engine 0.6",
-		"Three sliders: Depth, Presence, Control. Defaults 75 / 75 / 45.",
-		"Apply uses the native filters when voice_match_h1n is installed. The plosive duck, 6.8 kHz de-esser and gentle expander are inside that filter, not in this script.",
-		"Without the plugin, Apply builds stock OBS filters and labels them APPROXIMATE. That path is not an H1n match and not true-peak safe.",
-		"Chain: isolation, then voice match, then nothing that changes gain. Not a Dolby product. Not speaker separation.",
-		"Drawbacks to listen for: dull S, shortened breaths, a thump on a low voice, and extra rumble if a noisy lav is matched before it is isolated.",
-	}, "\n")
+    return "Voice Engine 1.1 | Lav microphone processing\n"
+        .. "Choose the mic and click Apply. Click Bypass to compare, then Apply to restore.\n"
+        .. "OBS filters do the processing. Settings take effect when you click Apply."
 end
 
 function script_defaults(settings)
-	obs.obs_data_set_default_int(settings, "depth", 75)
-	obs.obs_data_set_default_int(settings, "presence", 75)
-	obs.obs_data_set_default_int(settings, "control", 45)
-	obs.obs_data_set_default_bool(settings, "isolation", true)
-	obs.obs_data_set_default_string(settings, "measured", "")
+    obs.obs_data_set_default_string(settings, "source_uuid", "")
+    obs.obs_data_set_default_bool(settings, "noise", false)
+    for _, control in ipairs(controls) do
+        obs.obs_data_set_default_double(settings, control.key, control.default)
+    end
 end
 
 function script_update(settings)
-	cfg.source = obs.obs_data_get_string(settings, "source")
-	cfg.depth = clamp(obs.obs_data_get_int(settings, "depth"), 0, 100)
-	cfg.presence = clamp(obs.obs_data_get_int(settings, "presence"), 0, 100)
-	cfg.control = clamp(obs.obs_data_get_int(settings, "control"), 0, 100)
-	cfg.isolation = obs.obs_data_get_bool(settings, "isolation")
-	cfg.measured = obs.obs_data_get_string(settings, "measured")
+    cfg = {
+        source = obs.obs_data_get_string(settings, "source_uuid"),
+        noise = obs.obs_data_get_bool(settings, "noise"),
+    }
+    for _, control in ipairs(controls) do
+        local value = obs.obs_data_get_double(settings, control.key)
+        if value ~= value then value = control.default end
+        cfg[control.key] = math.max(control.min, math.min(control.max, value))
+    end
 end
 
 function script_properties()
-	local props = obs.obs_properties_create()
-	local list = obs.obs_properties_add_list(
-		props, "source", "Microphone / audio source", obs.OBS_COMBO_TYPE_EDITABLE, obs.OBS_COMBO_FORMAT_STRING
-	)
-	local sources = obs.obs_enum_sources()
-	if sources ~= nil then
-		for _, src in ipairs(sources) do
-			local flags = obs.obs_source_get_output_flags(src)
-			if bitlib.band(flags, AUDIO_FLAG) ~= 0 then
-				local name = obs.obs_source_get_name(src)
-				obs.obs_property_list_add_string(list, name, name)
-			end
-		end
-		obs.source_list_release(sources)
-	end
-	obs.obs_properties_add_int_slider(props, "depth", "Depth", 0, 100, 1)
-	obs.obs_properties_add_int_slider(props, "presence", "Presence", 0, 100, 1)
-	obs.obs_properties_add_int_slider(props, "control", "Control", 0, 100, 1)
-	obs.obs_properties_add_bool(props, "isolation", "Voice isolation (native if installed)")
-	obs.obs_properties_add_text(props, "measured", "Measured LUFS, stock fallback only", obs.OBS_TEXT_DEFAULT)
-	obs.obs_properties_add_button(props, "apply", "Apply / update", apply)
-	obs.obs_properties_add_button(props, "remove", "Remove Voice Engine filters", remove_filters)
-	return props
+    local props = obs.obs_properties_create()
+    local list = obs.obs_properties_add_list(props, "source_uuid", "Microphone / audio input",
+        obs.OBS_COMBO_TYPE_LIST, obs.OBS_COMBO_FORMAT_STRING)
+    obs.obs_property_list_add_string(list, "Choose an audio input", "")
+    local sources = obs.obs_enum_sources()
+    local choices = {}
+    if sources then
+        for _, source in ipairs(sources) do
+            if is_audio_input(source) then
+                choices[#choices + 1] = {
+                    name = obs.obs_source_get_name(source), uuid = obs.obs_source_get_uuid(source),
+                }
+            end
+        end
+        obs.source_list_release(sources)
+    end
+    table.sort(choices, function(a, b) return a.name:lower() < b.name:lower() end)
+    for _, choice in ipairs(choices) do
+        obs.obs_property_list_add_string(list, choice.name, choice.uuid)
+    end
+
+    for _, control in ipairs(controls) do
+        obs.obs_properties_add_float_slider(props, control.key, control.label,
+            control.min, control.max, control.step)
+    end
+    obs.obs_properties_add_bool(props, "noise", "Noise suppression (RNNoise)")
+    obs.obs_properties_add_button(props, "apply", "Apply / restore", function(p) return run(p, apply) end)
+    obs.obs_properties_add_button(props, "bypass", "Bypass for comparison", function(p)
+        return run(p, function(source, filters) return change_owned(source, filters, false) end)
+    end)
+    obs.obs_properties_add_button(props, "remove", "Remove Voice Engine filters", function(p)
+        return run(p, function(source, filters) return change_owned(source, filters, true) end)
+    end)
+    obs.obs_properties_add_text(props, "status", status, obs.OBS_TEXT_INFO)
+    return props
 end

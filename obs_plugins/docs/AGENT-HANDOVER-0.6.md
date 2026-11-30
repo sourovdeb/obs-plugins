@@ -2,6 +2,8 @@
 
 Date of this note: 2026-12-01. Repo: `sourovdeb/obs-plugins`, branch `lav-clean-0.6`. Core version string: `VM_API_VERSION` `0.6.0` in `core/include/vm_api.h`. License remains GPL-2.0-or-later. Do not paste `match_voice.py` into this tree; the formulas are already reimplemented in `core/`.
 
+This branch is `main` plus the lav guard, then merged with `obs` at `2196704` (Voice Match 0.5.1: heap analyzer, continuous compressor knee, packet timestamps instead of a stacked sync offset, live true-peak meter, Voice Engine 1.1 Lua). Keep both. Do not “simplify” the live mailbox back to the 0.5.0 worker, and do not delete `lav.hpp` because the Lua file does not call it. The Lua file is the stock fallback. The lav DSP is only in the native core.
+
 The user asked for something that *functions* like Dolby on an Android lav: deep, rich, clean. They did not ask for a Dolby clone, a new brand, or a second equaliser. The supplied `voice_engine.lua` and `OBS-Voice-Match-H1n-0.5.1-Windows-x64.zip` were the prototypes under doubt.
 
 ## Audit of the Lua prototype
@@ -77,7 +79,7 @@ Silence through the guard stayed finite. No NaNs on those buffers.
 - No OBS process, no Windows DLL, no load of the 0.5.1 zip.
 - No microphone, including the user’s lav. No listening test. “Deep, rich, clean” is the intent of the stages, not a result.
 - The limiter regression is unchanged from 0.5: worst non-silence FFmpeg true peak on that set was −2.10 dBTP. Still not a proof for arbitrary input.
-- Eye bypass still skips the sync-offset write. Two filters still share one OBS sync offset.
+- Latency is a timestamp shift on the processed packet (`voice_match_filter.cpp`), not an extra source sync offset. Eye bypass skips that shift for the bypassed packets. Isolation is a separate filter and still has its own delay (~1024 samples).
 - If the lav’s SNR is poor, the H1n low match will boost the noise. The code does not yet halve Depth automatically. The manual tells the operator to isolate first and back Depth off.
 
 ## Next agent

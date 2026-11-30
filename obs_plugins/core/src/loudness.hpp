@@ -123,17 +123,23 @@ struct LoudnessMeter {
 		hop = std::max(1, (int)std::llround(0.1 * fs));
 		for (int c = 0; c < ch; c++)
 			kw[c].design(fs);
+		blocks.clear();
+		st_len = std::max(block, (int)std::llround(3.0 * fs));
+		for (int c = 0; c < ch; c++)
+			st_ring[c].assign(st_len, 0);
+		reset_live();
+	}
+
+	void reset_live()
+	{
+		for (int c = 0; c < channels; c++)
+			kw[c].reset();
 		in_block = 0;
 		acc = 0;
 		partial[0] = partial[1] = 0;
-		blocks.clear();
 		max_sample = 0;
 		samples = 0;
-		st_len = std::max(block, (int)std::llround(3.0 * fs));
-		for (int c = 0; c < ch; c++) {
-			st_ring[c].assign(st_len, 0);
-			st_sum[c] = 0;
-		}
+		st_sum[0] = st_sum[1] = 0;
 		st_pos = 0;
 		st_fill = 0;
 		rolling_n = 0;
@@ -150,7 +156,8 @@ struct LoudnessMeter {
 			partial[c] += y * y;
 			energy += y * y;
 			double &slot = st_ring[c][st_pos];
-			st_sum[c] -= slot;
+			if (st_fill == st_len)
+				st_sum[c] -= slot;
 			slot = y * y;
 			st_sum[c] += slot;
 		}

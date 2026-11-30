@@ -18,8 +18,7 @@ struct VoiceMatch {
 	vm_engine *engine = nullptr;
 	int rate = 0;
 	int channels = 0;
-	int64_t applied_offset = 0;
-	bool offset_set = false;
+	uint64_t latency_ns = 0;
 };
 
 static int channel_count()
@@ -38,40 +37,8 @@ static int sample_rate()
 	return (int)audio_output_get_sample_rate(audio);
 }
 
-static void clear_offset(VoiceMatch *vm)
-{
-	obs_source_t *parent = obs_filter_get_parent(vm->context);
-	if (!parent || !vm->offset_set)
-		return;
-	if (obs_source_get_sync_offset(parent) == vm->applied_offset)
-		obs_source_set_sync_offset(parent, 0);
-	vm->offset_set = false;
-	vm->applied_offset = 0;
-}
-
-static void apply_offset(VoiceMatch *vm)
-{
-	if (!vm->engine)
-		return;
-	obs_source_t *parent = obs_filter_get_parent(vm->context);
-	if (!parent || vm->rate <= 0)
-		return;
-	int64_t ns = (int64_t)std::llround(1e9 * (double)vm_engine_latency(vm->engine) / (double)vm->rate);
-	int64_t cur = obs_source_get_sync_offset(parent);
-	if (cur != 0 && cur != vm->applied_offset)
-		return;
-	obs_source_set_sync_offset(parent, ns);
-	vm->applied_offset = ns;
-	vm->offset_set = true;
-}
-
 static void open_engine(VoiceMatch *vm)
 {
-	if (vm->engine) {
-		clear_offset(vm);
-		vm_engine_destroy(vm->engine);
-		vm->engine = nullptr;
-	}
 	vm->rate = sample_rate();
 	vm->channels = channel_count();
 	vm->engine = vm_engine_create(vm->rate, vm->channels, nullptr, 0);
@@ -82,10 +49,10 @@ static void open_engine(VoiceMatch *vm)
 	} else if (vm->rate != 44100 && vm->rate != 48000) {
 		obs_log(LOG_WARNING, "Voice Match: unsupported sample rate %d (need 44100 or 48000)", vm->rate);
 	} else {
-		obs_log(LOG_INFO, "Voice Match: %d Hz, %d ch, latency %d samples (%.2f ms). Eye bypass skips the filter, so sync offset is removed with it.",
-			vm->rate, vm->channels, vm_engine_latency(vm->engine),
-			1000.0 * vm_engine_latency(vm->engine) / vm->rate);
-		apply_offset(vm);
+		int samples = vm_engine_latency(vm->engine);
+		vm->latency_ns = (uint64_t)std::llround(1e9 * samples / vm->rate);
+		obs_log(LOG_INFO, "Voice Match: Listening at %d Hz, %d ch, with %.2f ms lookahead.",
+			vm->rate, vm->channels, vm->latency_ns / 1e6);
 	}
 }
 
@@ -110,7 +77,6 @@ static void *vm_create(obs_data_t *settings, obs_source_t *source)
 static void vm_destroy(void *data)
 {
 	auto *vm = static_cast<VoiceMatch *>(data);
-	clear_offset(vm);
 	vm_engine_destroy(vm->engine);
 	delete vm;
 }
@@ -165,19 +131,22 @@ static void vm_defaults(obs_data_t *s)
 static struct obs_audio_data *vm_filter(void *data, struct obs_audio_data *audio)
 {
 	auto *vm = static_cast<VoiceMatch *>(data);
-	if (!audio || !audio->data[0])
+	if (!audio || !audio->frames || !audio->data[0])
 		return audio;
 	int rate = sample_rate();
 	int ch = channel_count();
+	// A mixer format change requires recreating the filter. Never rebuild a
+	// worker or allocate a new engine from OBS's audio callback.
 	if (!vm->engine || rate != vm->rate || ch != vm->channels)
-		open_engine(vm);
-	if (!vm->engine)
 		return audio;
 	float *planes[2] = {reinterpret_cast<float *>(audio->data[0]), nullptr};
 	if (ch > 1)
 		planes[1] = reinterpret_cast<float *>(audio->data[1]);
-	if (vm_engine_process(vm->engine, planes, (int)audio->frames) != 0)
-		return audio;
+	if (vm_engine_process(vm->engine, planes, (int)audio->frames) == 0) {
+		// The output samples came from the lookahead delay. Preserve the
+		// source's user-set sync offset and compensate in this packet only.
+		audio->timestamp -= audio->timestamp < vm->latency_ns ? audio->timestamp : vm->latency_ns;
+	}
 	return audio;
 }
 

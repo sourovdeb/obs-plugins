@@ -2,7 +2,7 @@
 
 This is the living home for Sourov's OBS Studio plugins.
 
-Current release line for this branch: **Voice Match H1n 0.6.0** (lav guard) and Voice Isolation. Source and the operator manual are under [`obs_plugins/`](obs_plugins/). Start with [`obs_plugins/README.md`](obs_plugins/README.md) and [`obs_plugins/docs/MANUAL.md`](obs_plugins/docs/MANUAL.md). `main` remains 0.5.0 until this branch is merged.
+Current line on `lav-clean-0.6`: **Voice Match H1n 0.6.0**. It keeps the 0.5.1 live matcher and adds the lav guard. Start with [`obs_plugins/README.md`](obs_plugins/README.md), [`obs_plugins/docs/MANUAL.md`](obs_plugins/docs/MANUAL.md), and [`obs_plugins/README-Voice-Engine.md`](obs_plugins/README-Voice-Engine.md).
 
 | Filter | Id | Role |
 | --- | --- | --- |

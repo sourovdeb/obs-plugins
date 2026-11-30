@@ -52,7 +52,7 @@ typedef struct vm_report {
 
 /* Live engine. reference_json may be NULL to use the built-in H1n target.
  * user_measurement nonzero selects the -17.70 LUFS user figure. Output ceiling
- * is always -2.0 dBTP either way. */
+ * uses the same detector target and engineering margin either way. */
 vm_engine *vm_engine_create(int sample_rate, int channels, const char *reference_json,
 			    int user_measurement);
 void vm_engine_destroy(vm_engine *vm);

@@ -8,7 +8,7 @@ This is the operator note for a lavaliere on OBS. It is not a Dolby product. Dol
 2. Voice Match (`voice_match_h1n`).
 3. Nothing after that which changes gain, compression, or limiting. A second limiter will fight the ceiling.
 
-OBS shows one sync offset per source. The two filters share it. The eye icon bypasses a filter and also skips the offset update, so a bypassed Voice Match can leave the picture late until you toggle it again.
+The filter delays the voice by the limiter lookahead and shifts that packet’s timestamp so it does not also add OBS’s source sync offset. Do not stack a second delay. The eye icon bypasses the filter; the next enabled packet is compensated on its own.
 
 Sample rate must be 44.1 or 48 kHz, mono or stereo. Other layouts are rejected and the audio is left alone.
 

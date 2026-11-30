@@ -1,21 +1,23 @@
 # Progress
 
-## 2026-12-01 — 0.6.0 lav guard
+## 2026-12-01 — 0.6.0 lav guard, on top of 0.5.1
 
-On branch `lav-clean-0.6`. The 0.5 chain was HPF, the H1n EQ, one compressor, makeup, limiter. The attached Lua prototype only stacked stock OBS filters (3-band EQ at 800 Hz / 5 kHz, RNNoise, sample-peak limiter at −3). The 0.5.1 Windows zip is that 0.5 core without source and without a de-esser, plosive duck, or expander. Details: `docs/AGENT-HANDOVER-0.6.md`.
+`lav-clean-0.6` merges `obs` (`2196704`, the live-matcher hardenings) and adds `core/src/lav.hpp`.
 
-Added `core/src/lav.hpp` and wired it into `vm_engine_process` and `render_once`:
+Chain: HPF → plosive (Control) → EQ → de-esser (Presence) → expander (Control) → compressor → makeup → limiter.
 
-HPF → plosive (Control) → EQ → de-esser (Presence) → expander (Control) → compressor → makeup → limiter.
+The stock Lua controller remains Voice Engine 1.1 from `obs`. It does not run the lav DSP. Details: `docs/AGENT-HANDOVER-0.6.md` and `AGENT-HANDOVER-VOICE-ENGINE.md`.
 
-`make test`, `make asan`, and `make host` passed on this machine (g++). Measured here, not on a lav and not in OBS:
+Measured after the merge (`make test` and `make host`, g++). Not a lav, not OBS: 100 Hz burst −5.88 dB at full Control (settled tone −0.08 dB); 7 kHz −9.89 dB at full Presence; quiet floor −7.99 dB at full Control. Synthetic 8 s render still feasible at FFmpeg −17.80 LUFS / −7.20 dBTP. The 0.5.1 live-engine fixture still settled at −17.90 LUFS on its last 15 s. `texlua` is not on this machine, so `tests/test_voice_engine.lua` was not re-run here.
 
-- 30 ms 100 Hz burst, Control 100 vs 0: −5.88 dB. Settled part of the same tone: −0.08 dB.
-- 7 kHz, Presence 100 vs 0: −9.89 dB.
-- Quiet floor after a tone, Control 100 vs 0: −7.99 dB.
-- Synthetic 8 s render at 75/75/45 still feasible: FFmpeg −17.80 LUFS, −7.20 dBTP.
+No Windows DLL from this sandbox. No listening test. The limiter regression (−2.10 dBTP worst non-silence on that set) is not a proof for every input.
 
-No Windows DLL from this sandbox. No listening test. The limiter’s old regression result (−2.10 dBTP worst non-silence on that set) is unchanged and is still not a proof for every input.
+## 2026-12-01 — Lav prototype (0.5.1, branch obs)
+
+- Audited both identical Lua uploads. Confirmed checksum against the versioned H1n reference.
+- Added Voice Engine 1.1. Stock-filter fallback and controller regression.
+- Hardened native Voice Match 0.5.1. Heap-backed analyzer, bounded learning, smooth trim, independent limiter verification, and packet timestamp compensation.
+- See [setup](README-Voice-Engine.md) and [validation handover](AGENT-HANDOVER-VOICE-ENGINE.md).
 
 ## 2026-11-26 — 0.5.0 core, filters, scripts
 

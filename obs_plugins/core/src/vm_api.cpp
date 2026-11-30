@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -143,8 +144,12 @@ bool read_wav(const char *path, Wav &w, std::string &err)
 	size_t data_off = 0, data_n = 0;
 	for (size_t i = 12; i + 8 <= b.size();) {
 		uint32_t sz = rd_u32(b.data() + i + 4);
+		if (sz > b.size() - i - 8) {
+			err = "truncated WAV chunk";
+			return false;
+		}
 		const uint8_t *chunk = b.data() + i;
-		if (!std::memcmp(chunk, "fmt ", 4) && i + 8 + 16 <= b.size()) {
+		if (!std::memcmp(chunk, "fmt ", 4) && sz >= 16) {
 			format = rd_u16(chunk + 8);
 			ch = rd_u16(chunk + 10);
 			rate = (int)rd_u32(chunk + 12);
@@ -153,15 +158,17 @@ bool read_wav(const char *path, Wav &w, std::string &err)
 			data_off = i + 8;
 			data_n = sz;
 		}
-		i += 8 + sz + (sz & 1);
+		i += 8 + (size_t)sz + (sz & 1);
 	}
 	if (rate < 8000 || (ch != 1 && ch != 2) || data_off == 0) {
 		err = "unsupported wav layout";
 		return false;
 	}
 	int bytes = bits / 8;
-	if (bytes < 1) {
-		err = "bad bit depth";
+	const bool supported_format = (format == 3 && bits == 32) ||
+		(format == 1 && (bits == 16 || bits == 24 || bits == 32));
+	if (!supported_format || data_n < (size_t)(bytes * ch) || data_n % (bytes * ch)) {
+		err = "unsupported or incomplete WAV audio";
 		return false;
 	}
 	int frames = (int)(data_n / (bytes * ch));
@@ -196,7 +203,7 @@ bool read_wav(const char *path, Wav &w, std::string &err)
 				err = "unsupported sample format";
 				return false;
 			}
-			w.p[c][i] = v;
+			w.p[c][i] = std::isfinite(v) ? v : 0;
 		}
 	}
 	return true;
@@ -311,7 +318,9 @@ Profile analyse_buffer(const float *const *planes, int ch, int frames, int rate)
 	int n24 = (int)a24[0].size();
 	if (ch > 1)
 		n24 = std::min(n24, (int)a24[1].size());
-	Analyzer an;
+	// The frame reservoir exceeds the default Windows thread stack.
+	auto analyzer = std::make_unique<Analyzer>();
+	auto &an = *analyzer;
 	an.reset();
 	std::vector<float> block((size_t)Analyzer::STEP * ch);
 	int pos = 0;
@@ -494,6 +503,24 @@ Curve curve_from_profile(const Profile &pr, const Reference &ref, int rate, int 
 
 } // namespace
 
+enum class LearnState { Listening, Insufficient, Locked, Unsupported };
+
+static const char *state_label(LearnState state)
+{
+	switch (state) {
+	case LearnState::Listening: return "Listening";
+	case LearnState::Insufficient: return "Insufficient speech";
+	case LearnState::Locked: return "Locked";
+	case LearnState::Unsupported: return "Unsupported";
+	}
+	return "Unknown";
+}
+
+struct LiveProfile {
+	Curve curve{};
+	double gate_db = -55;
+};
+
 struct vm_engine {
 	int rate = 48000;
 	int channels = 1;
@@ -506,11 +533,12 @@ struct vm_engine {
 	std::atomic<int> relearn{0};
 	std::atomic<int> lav_reset{0};
 	std::atomic<bool> run{true};
-	std::atomic<uint32_t> seq{0};
-	std::atomic<int> locked{0};
-	Curve solved{}; /* full gains, ratio at control 100; guarded by seq */
-	char state[32] = "Listening";
-	double published_makeup = 0;
+	std::atomic<LearnState> state{LearnState::Listening};
+	// Single worker writes the mailbox while empty. Audio reads while full.
+	LiveProfile mailbox;
+	std::atomic<bool> mailbox_full{false};
+	LiveProfile pending, active;
+	bool has_pending = false;
 
 	static constexpr int Q = 1 << 16;
 	float qL[Q]{};
@@ -518,7 +546,7 @@ struct vm_engine {
 	std::atomic<int> qw{0};
 	std::atomic<int> qr{0};
 	std::atomic<int> overruns{0};
-	vm_log_fn log_fn = nullptr;
+	std::atomic<vm_log_fn> log_fn{nullptr};
 
 	Biquad hp[2], eq[2][10];
 	LavGuard lav;
@@ -527,40 +555,68 @@ struct vm_engine {
 	Compressor comp;
 	Limiter lim;
 	LoudnessMeter in_meter, out_meter;
+	TruePeakMeter out_peak;
 	double makeup_db = 0;
-	bool makeup_init = false;
-	int64_t samples = 0;
+	double makeup_gain = 1;
 	int agc_count = 0;
-	double sample_peak = 0;
+	double input_power = 0;
+	double min_limiter_gain = 1;
+	int eq_count = 0;
+	std::atomic<double> integrated{-70}, short_term{-70}, detected_peak{-70}, sample_peak{-70};
+	std::atomic<double> limiter_gain{0}, reported_makeup{0};
+	std::atomic<int> reported_bands{0};
 	std::thread worker;
 
-	void publish(const Curve &c, const char *st)
+	void flush_profile()
 	{
-		uint32_t s = seq.load(std::memory_order_relaxed);
-		seq.store(s + 1, std::memory_order_release); /* odd */
-		solved = c;
-		std::snprintf(state, sizeof state, "%s", st);
-		seq.store(s + 2, std::memory_order_release); /* even */
-		if (log_fn) {
-			char buf[160];
-			std::snprintf(buf, sizeof buf, "Voice Match state: %s", st);
-			log_fn(buf);
+		if (has_pending && !mailbox_full.load(std::memory_order_acquire)) {
+			mailbox = pending;
+			mailbox_full.store(true, std::memory_order_release);
+			has_pending = false;
 		}
 	}
 
-	bool copy_solved(Curve &out, char *st, int stn)
+	void publish(const LiveProfile &profile, LearnState next)
 	{
-		for (int attempt = 0; attempt < 8; attempt++) {
-			uint32_t a = seq.load(std::memory_order_acquire);
-			if (a & 1)
-				continue;
-			out = solved;
-			std::snprintf(st, stn, "%s", state);
-			uint32_t b = seq.load(std::memory_order_acquire);
-			if (a == b)
-				return true;
+		pending = profile;
+		has_pending = true;
+		flush_profile();
+		state.store(next, std::memory_order_release);
+		if (auto log = log_fn.load()) {
+			char buf[160];
+			std::snprintf(buf, sizeof buf, "Voice Match state: %s", state_label(next));
+			log(buf);
 		}
-		return false;
+	}
+
+	void accept_profile()
+	{
+		if (!mailbox_full.load(std::memory_order_acquire))
+			return;
+		active = mailbox;
+		mailbox_full.store(false, std::memory_order_release);
+		nf = active.curve.n;
+		reported_bands.store(nf, std::memory_order_relaxed);
+		out_meter.reset_live();
+		out_peak.reset(channels);
+		if (!nf) {
+			in_meter.reset_live();
+			makeup_db = 0;
+			agc_count = 0;
+			input_power = 0;
+			min_limiter_gain = 1;
+			eq_count = 0;
+			comp.ratio = 1;
+			for (int k = 0; k < 10; k++) {
+				applied[k] = 0;
+				for (int c = 0; c < channels; c++)
+					eq[c][k].reset();
+			}
+		} else {
+			double est = in_meter.learn_lufs();
+			if (est > -69)
+				makeup_db = clampd(target_lufs(ref, user) - est, -12, 12);
+		}
 	}
 
 	void worker_main()
@@ -569,9 +625,11 @@ struct vm_engine {
 		rs[0].setup(rate, 24000);
 		rs[1].setup(rate, 24000);
 		std::vector<float> a24[2];
-		Analyzer an;
+		auto analyzer = std::make_unique<Analyzer>();
+		auto &an = *analyzer;
 		an.reset();
 		int64_t got = 0;
+		int64_t next_fit = 30 * 24000;
 		std::vector<float> batchL, batchR, tmp(8192), block;
 		while (run.load(std::memory_order_acquire)) {
 			if (relearn.exchange(0)) {
@@ -581,8 +639,14 @@ struct vm_engine {
 				a24[0].clear();
 				a24[1].clear();
 				got = 0;
-				locked.store(0);
-				publish(Curve{}, "Listening");
+				next_fit = 30 * 24000;
+				qr.store(qw.load(std::memory_order_acquire), std::memory_order_release);
+				publish({}, LearnState::Listening);
+			}
+			flush_profile();
+			if (state.load(std::memory_order_relaxed) == LearnState::Locked) {
+				std::this_thread::sleep_for(std::chrono::milliseconds(5));
+				continue;
 			}
 			batchL.clear();
 			batchR.clear();
@@ -608,7 +672,7 @@ struct vm_engine {
 			int avail = (int)a24[0].size();
 			if (channels > 1)
 				avail = std::min(avail, (int)a24[1].size());
-			while (avail >= Analyzer::STEP && !locked.load()) {
+			while (avail >= Analyzer::STEP) {
 				block.assign((size_t)Analyzer::STEP * channels, 0);
 				for (int i = 0; i < Analyzer::STEP; i++) {
 					block[i * channels] = a24[0][i];
@@ -622,24 +686,17 @@ struct vm_engine {
 				avail -= Analyzer::STEP;
 				got += Analyzer::STEP;
 			}
-			double secs = (double)got / 24000.0;
-			if (!locked.load() && secs >= 30.0) {
-				Analyzer snapshot = an;
-				if (snapshot.finish()) {
-					Profile pr;
-					pr.ok = true;
-					for (int i = 0; i < VM_BANDS; i++) {
-						pr.spec[i] = snapshot.spectrum_db[i];
-						pr.weight[i] = snapshot.weight[i];
-					}
-					pr.spread = snapshot.speech_spread;
-					pr.p70 = snapshot.speech_rms70;
-					Curve c = solve_curve(rate, ref.bands, ref.spec, pr.spec, pr.weight, pr.spread, ref.spread,
-							      pr.p70, 100.0);
-					publish(c, "Locked");
-					locked.store(1);
-				} else if (secs >= 60.0) {
-					publish(Curve{}, "Insufficient speech");
+			if (got >= next_fit) {
+				next_fit = got + 5 * 24000;
+				if (an.finish() && an.gated >= 24) {
+					Curve curve = solve_curve(rate, ref.bands, ref.spec, an.spectrum_db, an.weight,
+								 an.speech_spread, ref.spread, an.speech_rms70, 100.0);
+					publish({curve, clampd(an.speech_rms70 - 16, -55, -28)}, LearnState::Locked);
+				} else if (got >= 60 * 24000 && state.load() == LearnState::Listening) {
+					// Keep accumulating, but avoid resetting gain or repeating the log.
+					state.store(LearnState::Insufficient, std::memory_order_release);
+					if (auto log = log_fn.load())
+						log("Voice Match state: Insufficient speech");
 				}
 			}
 		}
@@ -657,7 +714,7 @@ vm_engine *vm_engine_create(int sample_rate, int channels, const char *reference
 	vm->ref = load_ref(reference_json);
 	vm->supported = (channels == 1 || channels == 2) && (sample_rate == 44100 || sample_rate == 48000);
 	if (!vm->supported) {
-		std::snprintf(vm->state, sizeof vm->state, "Unsupported");
+		vm->state.store(LearnState::Unsupported);
 		return vm;
 	}
 	vm->lim.setup(channels, sample_rate);
@@ -665,11 +722,11 @@ vm_engine *vm_engine_create(int sample_rate, int channels, const char *reference
 	vm->lav.setup(sample_rate, channels);
 	vm->in_meter.setup(channels, sample_rate);
 	vm->out_meter.setup(channels, sample_rate);
+	vm->out_peak.reset(channels);
 	for (int c = 0; c < channels; c++) {
 		design_hpf(vm->hp[c], sample_rate, 70);
 		vm->hp[c].reset();
 	}
-	vm->publish(Curve{}, "Listening");
 	vm->worker = std::thread([vm] { vm->worker_main(); });
 	return vm;
 }
@@ -716,79 +773,74 @@ void vm_engine_meters(vm_engine *vm, vm_meters *out)
 	std::memset(out, 0, sizeof(*out));
 	if (!vm)
 		return;
-	out->integrated_lufs = vm->out_meter.rolling_lufs();
-	out->short_term_lufs = vm->out_meter.short_term_lufs();
-	out->true_peak_dbtp = vm->out_meter.max_sample > 0 ? lin_to_db(vm->out_meter.max_sample) : -70;
-	out->limiter_gain_db = vm->lim.reduction_db();
-	out->makeup_db = vm->makeup_db;
-	out->sample_peak_dbfs = vm->sample_peak > 0 ? lin_to_db(vm->sample_peak) : -70;
+	out->integrated_lufs = vm->integrated.load(std::memory_order_relaxed);
+	out->short_term_lufs = vm->short_term.load(std::memory_order_relaxed);
+	out->true_peak_dbtp = vm->detected_peak.load(std::memory_order_relaxed);
+	out->limiter_gain_db = vm->limiter_gain.load(std::memory_order_relaxed);
+	out->makeup_db = vm->reported_makeup.load(std::memory_order_relaxed);
+	out->sample_peak_dbfs = vm->sample_peak.load(std::memory_order_relaxed);
 	out->latency_samples = vm_engine_latency(vm);
-	out->learning = vm->locked.load() ? 0 : 1;
-	out->fit_bands = vm->nf;
-	char st[32];
-	Curve c;
-	vm->copy_solved(c, st, sizeof st);
-	std::snprintf(out->state, sizeof out->state, "%s", st);
+	const auto state = vm->state.load(std::memory_order_acquire);
+	out->learning = state == LearnState::Listening || state == LearnState::Insufficient;
+	out->fit_bands = vm->reported_bands.load(std::memory_order_relaxed);
+	std::snprintf(out->state, sizeof out->state, "%s", state_label(state));
 }
 
 int vm_engine_process(vm_engine *vm, float *const *planes, int frames)
 {
-	if (!vm || !vm->supported)
+	if (!vm || !vm->supported || !planes || !planes[0] || frames < 0)
 		return -1;
 	if (vm->lav_reset.exchange(0))
 		vm->lav.reset();
 	const int ch = vm->channels;
-	int w = vm->qw.load(std::memory_order_relaxed);
-	int r = vm->qr.load(std::memory_order_acquire);
-	for (int i = 0; i < frames; i++) {
-		int next = (w + 1) & (vm_engine::Q - 1);
-		if (next != r) {
-			vm->qL[w] = planes[0][i];
-			vm->qR[w] = ch > 1 ? planes[1][i] : 0;
-			w = next;
-		} else {
-			vm->overruns.fetch_add(1, std::memory_order_relaxed);
-		}
-	}
-	vm->qw.store(w, std::memory_order_release);
-
-	Curve solved;
-	char st[32];
-	vm->copy_solved(solved, st, sizeof st);
-	bool is_locked = vm->locked.load() && solved.n > 0;
-	double dscale = vm->depth.load() / 100.0;
-	double pscale = vm->presence.load() / 100.0;
-	double ctrl = vm->control.load() / 100.0;
-	vm->nf = is_locked ? solved.n : 0;
+	float *left = planes[0];
+	float *right = ch > 1 ? planes[1] : nullptr;
+	vm->accept_profile();
+	const Curve &solved = vm->active.curve;
+	const bool is_locked = vm->nf > 0;
+	const double dscale = vm->depth.load() / 100.0;
+	const double pscale = vm->presence.load() / 100.0;
+	const double ctrl = vm->control.load() / 100.0;
 	if (is_locked) {
 		vm->comp.ratio = 1.0 + (solved.ratio - 1.0) * ctrl;
 		vm->comp.threshold_db = solved.threshold_db;
-	} else {
-		vm->comp.ratio = 1;
 	}
 
 	const double target = target_lufs(vm->ref, vm->user);
 	const int agc_hop = std::max(1, vm->rate / 10);
-	const double ramp = 1.0 - std::exp(-1.0 / (vm->rate * 0.05));
+	constexpr int eq_hop = 32;
+	const double eq_ramp = 1.0 - std::exp(-eq_hop / (vm->rate * 0.05));
+	const double makeup_ramp = 1.0 - std::exp(-1.0 / (vm->rate * 0.05));
+	double trim = db_to_lin(vm->makeup_db);
+	int w = vm->qw.load(std::memory_order_relaxed);
+	const int r = vm->qr.load(std::memory_order_acquire);
 
 	for (int i = 0; i < frames; i++) {
-		double x[2] = {planes[0][i], ch > 1 ? planes[1][i] : 0};
-		vm->sample_peak = std::max(vm->sample_peak, std::max(std::fabs(x[0]), std::fabs(x[1])));
-		vm->in_meter.push(x);
-		if (is_locked) {
+		double x[2] = {std::isfinite(left[i]) ? left[i] : 0, right && std::isfinite(right[i]) ? right[i] : 0};
+		if (!is_locked) {
+			const int next = (w + 1) & (vm_engine::Q - 1);
+			if (next != r) {
+				vm->qL[w] = (float)x[0];
+				vm->qR[w] = (float)x[1];
+				w = next;
+			} else {
+				vm->overruns.fetch_add(1, std::memory_order_relaxed);
+			}
+			vm->in_meter.push(x);
+		}
+		if (is_locked && vm->eq_count-- == 0) {
+			vm->eq_count = eq_hop - 1;
 			for (int k = 0; k < vm->nf; k++) {
 				double tgt = solved.f[k].gain_db * (solved.f[k].group == 0 ? dscale : pscale);
-				vm->applied[k] += (tgt - vm->applied[k]) * ramp;
-				for (int c = 0; c < ch; c++) {
+				vm->applied[k] += (tgt - vm->applied[k]) * eq_ramp;
+				for (int c = 0; c < ch; c++)
 					if (solved.f[k].kind == FiltKind::Shelf)
-						design_highshelf(vm->eq[c][k], vm->rate, solved.f[k].hz, solved.f[k].q,
-								 vm->applied[k]);
+						design_highshelf(vm->eq[c][k], vm->rate, solved.f[k].hz, solved.f[k].q, vm->applied[k]);
 					else
-						design_peaking(vm->eq[c][k], vm->rate, solved.f[k].hz, solved.f[k].q,
-							       vm->applied[k]);
-				}
+						design_peaking(vm->eq[c][k], vm->rate, solved.f[k].hz, solved.f[k].q, vm->applied[k]);
 			}
 		}
+		vm->input_power += std::max(x[0] * x[0], x[1] * x[1]);
 		for (int c = 0; c < ch; c++)
 			x[c] = vm->hp[c].process(x[c]);
 		vm->lav.plosive(x, ctrl);
@@ -800,41 +852,45 @@ int vm_engine_process(vm_engine *vm, float *const *planes, int frames)
 		}
 		vm->lav.deess(x, pscale);
 		vm->lav.expand(x, ctrl);
-		if (!vm->makeup_init && is_locked) {
-			double est = vm->in_meter.learn_lufs();
-			if (est > -69)
-				vm->makeup_db = clampd(target - est, -12, 12);
-			vm->makeup_init = true;
-		}
 		double cg = vm->comp.process(x, ch);
-		double g = db_to_lin(vm->makeup_db);
+		vm->makeup_gain += (trim - vm->makeup_gain) * makeup_ramp;
 		for (int c = 0; c < ch; c++)
-			x[c] *= cg * g;
+			x[c] *= cg * vm->makeup_gain;
 		double o[2];
 		vm->lim.process_sample(x, o);
 		vm->out_meter.push(o);
-		for (int c = 0; c < ch; c++)
-			planes[c][i] = (float)o[c];
-		vm->samples++;
-		vm->agc_count++;
-		if (is_locked && vm->agc_count >= agc_hop) {
-			vm->agc_count = 0;
+		vm->out_peak.push(o);
+		left[i] = (float)o[0];
+		if (right)
+			right[i] = (float)o[1];
+		vm->min_limiter_gain = std::min(vm->min_limiter_gain, vm->lim.gain);
+		if (++vm->agc_count == agc_hop) {
+			double input_db = power_to_db(vm->input_power / agc_hop);
 			double st = vm->out_meter.short_term_lufs();
 			double roll = vm->out_meter.rolling_lufs();
-			if (st > -55.0) {
+			double reduction_db = lin_to_db(vm->min_limiter_gain);
+			if (is_locked && input_db > vm->active.gate_db && st > -55.0) {
 				double err = target - st;
 				if (roll > -55.0)
 					err = 0.5 * err + 0.5 * (target - roll);
-				if (std::fabs(err) >= 0.3) {
-					double step = err > 0 ? 0.1 : -0.3; /* 1 dB/s and 3 dB/s over 100 ms */
-					if (std::fabs(step) > std::fabs(err))
-						step = err > 0 ? std::fabs(err) : -std::fabs(err);
-					if (!(vm->lim.reduction_db() < -1.0 && step > 0))
-						vm->makeup_db = clampd(vm->makeup_db + step, -12, 12);
+				if (std::fabs(err) >= 0.3 && (err < 0 || reduction_db >= -1.0)) {
+					vm->makeup_db = clampd(vm->makeup_db + clampd(err, -0.3, 0.1), -12, 12);
+					trim = db_to_lin(vm->makeup_db);
 				}
 			}
+			vm->short_term.store(st, std::memory_order_relaxed);
+			vm->integrated.store(roll, std::memory_order_relaxed);
+			vm->detected_peak.store(vm->out_peak.db(), std::memory_order_relaxed);
+			vm->sample_peak.store(lin_to_db(vm->out_meter.max_sample), std::memory_order_relaxed);
+			vm->limiter_gain.store(reduction_db, std::memory_order_relaxed);
+			vm->reported_makeup.store(vm->makeup_db, std::memory_order_relaxed);
+			vm->input_power = 0;
+			vm->min_limiter_gain = 1;
+			vm->agc_count = 0;
 		}
 	}
+	if (!is_locked)
+		vm->qw.store(w, std::memory_order_release);
 	return 0;
 }
 

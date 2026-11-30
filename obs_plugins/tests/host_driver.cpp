@@ -71,10 +71,17 @@ int main()
 	void *a = match->create(settings, parent);
 	void *b = match->create(settings, parent);
 	CHECK(a && b && a != b, "two match instances");
-	CHECK(host_sync() > 0, "sync offset installed from a zero offset");
-	int64_t sync_after_match = host_sync();
-	/* 8 ms at 48 kHz is 384 samples. Allow the limiter's exact rounding. */
-	CHECK(sync_after_match > 5 * 1000000LL && sync_after_match < 15 * 1000000LL, "match latency under 15 ms");
+	CHECK(host_sync() == 0, "match keeps the source offset");
+	host_set_sync(14000000);
+	obs_audio_data mono_packet{};
+	float warmup = 0.25f;
+	mono_packet.frames = 1;
+	mono_packet.timestamp = 1000000000;
+	mono_packet.data[0] = reinterpret_cast<uint8_t *>(&warmup);
+	match->filter_audio(a, &mono_packet);
+	CHECK(mono_packet.timestamp == 992000000, "packet timestamp accounts for 8 ms lookahead");
+	CHECK(std::isfinite(warmup), "stereo mixer accepts a missing right plane");
+	CHECK(host_sync() == 14000000, "match preserves an existing offset");
 
 	obs_properties_t *props = match->get_properties(a);
 	CHECK(props != nullptr, "properties");
@@ -84,15 +91,10 @@ int main()
 
 	pump(match, a, 8, 0.5f, 1000.0f);
 	match->destroy(a);
-	CHECK(host_sync() == 0, "destroy clears an offset this filter wrote");
-	/* Second instance still alive; its offset was cleared by the first
-	 * destroy because both share one parent offset. Recreate the offset
-	 * the way a single live filter would, then confirm isolation does not
-	 * steal a foreign offset. */
-	host_set_sync(sync_after_match);
+	CHECK(host_sync() == 14000000, "destroy preserves the source offset");
 	void *iso_inst = iso->create(settings, parent);
 	CHECK(iso_inst != nullptr, "isolation instance");
-	CHECK(host_sync() == sync_after_match, "isolation does not replace a foreign sync offset");
+	CHECK(host_sync() == 14000000, "isolation does not replace a foreign sync offset");
 	pump(iso, iso_inst, 6, 0.2f, 200.0f);
 	iso->destroy(iso_inst);
 	match->destroy(b);
