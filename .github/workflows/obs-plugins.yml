@@ -2,7 +2,7 @@ name: obs plugins
 
 on:
   push:
-    branches: [obs]
+    branches: [obs, lav-clean-0.6]
     paths:
       - "obs_plugins/**"
       - ".github/workflows/obs-plugins.yml"
