@@ -17,7 +17,11 @@ def run(src):
         p=subprocess.run([exe,"render","--input",str(inp),"--output",str(dest),"--report",str(report)],capture_output=True,text=True)
         results[version]={"exit":p.returncode,"report":json.loads(report.read_text())}
     return {"source":str(src),"sha256":hashlib.sha256(src.read_bytes()).hexdigest(),"results":results}
-with ThreadPoolExecutor(2) as ex: rows=list(ex.map(run,root.glob("*.wav")))
+sources = sorted(root.glob("*.wav"))
+if len(sources) != 4:
+    raise SystemExit(f"Expected four lav recordings under {root}, found {len(sources)}")
+with ThreadPoolExecutor(2) as ex:
+    rows = list(ex.map(run, sources))
 (outdir/"comparison.json").write_text(json.dumps(rows,indent=2))
 for row in rows:
  print(Path(row["source"]).name,[(k,v["report"]["ffmpegLufs"],v["report"]["ffmpegTruePeakDbtp"],v["report"]["feasible"]) for k,v in row["results"].items()],flush=True)

@@ -1,0 +1,22 @@
+[
+  {
+    "recording": "Scream-to-Whisper-A10-0.6.0",
+    "max_sample_difference": 0.022387772798538208,
+    "identical": false
+  },
+  {
+    "recording": "Scream-to-Whisper-Astral-0.6.0",
+    "max_sample_difference": 0.0015397369861602783,
+    "identical": false
+  },
+  {
+    "recording": "Whisper-to-Scream-A10-0.6.0",
+    "max_sample_difference": 0.04704190790653229,
+    "identical": false
+  },
+  {
+    "recording": "Whisper-to-Scream-Astral-0.6.0",
+    "max_sample_difference": 0.0,
+    "identical": true
+  }
+]

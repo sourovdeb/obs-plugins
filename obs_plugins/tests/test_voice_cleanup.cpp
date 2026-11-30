@@ -23,6 +23,25 @@ static double run(int rate, double hz, double amplitude, double strength)
 int main()
 {
     for (int rate : {44100, 48000}) {
+        VoiceCleanup recovery;
+        recovery.setup(rate);
+        for (int i = 0; i < rate; ++i) {
+            double tone = 0.3 * std::sin(2 * M_PI * 8000 * i / rate);
+            double samples[2] = {tone, -0.25 * tone};
+            recovery.process(samples, 2);
+            assert(std::fabs(samples[1] + 0.25 * samples[0]) < 1e-12);
+        }
+        for (int i = 0; i < rate * 2; ++i) {
+            double samples[2] = {};
+            recovery.process(samples, 2);
+            assert(std::isfinite(samples[0]) && std::isfinite(samples[1]));
+            if (i == rate * 2 - 1) assert(std::fabs(samples[0]) < 1e-12);
+        }
+        assert(recovery.high_gain > 0.999);
+        recovery.setup(rate);
+        assert(recovery.low_gain == 1 && recovery.high_gain == 1);
+        assert(recovery.low_power == 0 && recovery.high_power == 0);
+
         for (int hz : {80, 1000, 8000}) run(rate, hz, 0.3, 0);
         double low = run(rate, 80, 0.7, 1);
         double mid = run(rate, 1000, 0.1, 1);
