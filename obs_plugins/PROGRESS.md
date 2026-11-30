@@ -1,5 +1,10 @@
 # Progress
 
+## 0.6.0
+
+Added dynamic de-essing and bass-burst control. Shared live/offline implementation. Tested with downloaded raw lav recordings. See MANUAL-0.6.md and AGENT-NOTE-0.6.md.
+
+
 ## 2026-12-01 — Lav prototype
 
 - Audited both identical Lua uploads. Confirmed checksum against the versioned H1n reference.

@@ -6,6 +6,7 @@
 #include "loudness.hpp"
 #include "resample.hpp"
 #include "truepeak.hpp"
+#include "voice_cleanup.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -382,6 +383,8 @@ Rendered render_once(const float *const *in, int ch, int frames, int rate, const
 	design_eq(eq, hp, curve, ch, rate);
 	Compressor comp;
 	comp.setup(rate, curve.threshold_db, curve.ratio);
+	VoiceCleanup cleanup;
+	cleanup.setup(rate);
 	Limiter lim;
 	lim.setup(ch, rate);
 	const int L = lim.latency();
@@ -396,6 +399,7 @@ Rendered render_once(const float *const *in, int ch, int frames, int rate, const
 			for (int i = 0; i < curve.n; i++)
 				s[c] = eq[c][i].process(s[c]);
 		}
+		cleanup.process(s, ch);
 		double cg = comp.process(s, ch);
 		for (int c = 0; c < ch; c++)
 			s[c] *= cg * g;
@@ -540,6 +544,7 @@ struct vm_engine {
 	int nf = 0;
 	Compressor comp;
 	Limiter lim;
+	VoiceCleanup cleanup;
 	LoudnessMeter in_meter, out_meter;
 	TruePeakMeter out_peak;
 	double makeup_db = 0;
@@ -704,6 +709,7 @@ vm_engine *vm_engine_create(int sample_rate, int channels, const char *reference
 		return vm;
 	}
 	vm->lim.setup(channels, sample_rate);
+	vm->cleanup.setup(sample_rate);
 	vm->comp.setup(sample_rate, -20, 1);
 	vm->in_meter.setup(channels, sample_rate);
 	vm->out_meter.setup(channels, sample_rate);
@@ -828,6 +834,7 @@ int vm_engine_process(vm_engine *vm, float *const *planes, int frames)
 				y = vm->eq[c][k].process(y);
 			x[c] = y;
 		}
+		vm->cleanup.process(x, ch);
 		double cg = vm->comp.process(x, ch);
 		vm->makeup_gain += (trim - vm->makeup_gain) * makeup_ramp;
 		for (int c = 0; c < ch; c++)

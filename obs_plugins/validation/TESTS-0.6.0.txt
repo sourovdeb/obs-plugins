@@ -1,0 +1,35 @@
+make: Entering directory '/workspace/scratch/819b273ed307/repo/obs_plugins'
+g++ -std=c++17 -O2 -Wall -Wextra -Wno-unused-function -Icore/include -Icore/src -o build/vm_tests tests/test_main.cpp core/src/vm_api.cpp -pthread -lm
+./build/cleanup_tests
+44100 Hz: low -1.10 dB; mid 0.00 dB; high -2.33 dB
+48000 Hz: low -1.10 dB; mid 0.00 dB; high -2.39 dB
+cd /workspace/scratch/819b273ed307/repo/obs_plugins && ./build/vm_tests
+numpy band max abs error 7.146132077195944e-07
+vm core 0.6.0
+loudness stereo -23.000 mono -26.010 (expect -23 and -26)
+loudness 44.1 -22.997
+peaking +6 dB at centre measures 6.00
+fit regularized-8 mae 0.36 r3200 -0.38 r4480 -0.85
+legacy abs-interp  sample -2.00 dBFS  ffmpeg TP 1.00 dBTP
+new limiter        ffmpeg TP -3.20 dBTP (ceiling detector -3.2)
+  ph0        ffmpeg TP   -2.70
+  ph_pi4     ffmpeg TP   -2.70
+  20k        ffmpeg TP   -2.60
+  1k         ffmpeg TP   -3.20
+  square     ffmpeg TP   -2.60
+  impulse    ffmpeg TP   -3.20
+  silence    ffmpeg TP -120.00
+  noise      ffmpeg TP   -2.10
+worst non-silence TP -2.10 dBTP
+  44.1 fs/4  ffmpeg TP   -2.70
+isolation pause reduction 18.0 dB (latency 1024)
+resampler 48->24 peak 1.001 (23984 + 32 tail)
+reference 62301ba7068fb83ca90424eed8ba3f14e2be97f9c79c89f551334ace553eab68  reference/Zoom-H1n-Voice-Reference.json
+render rc 0 lufs -17.82 detector -7.19 ffmpeg lufs -17.80 ffmpeg tp -7.20 fit regularized-8
+  within 0.25 LU and at or under -2.0 dBTP
+live engine last 15 s: -17.90 LUFS, -7.50 dBTP, trim 7.09 dB
+ALL CHECKS PASSED
+g++ -std=c++17 -O2 -Wall -Wextra -Wno-unused-function -Icore/include -Icore/src -Itests/hoststub -Iplugin/src -Icore/include -Icore/src -o build/vm_host plugin/src/plugin-main.cpp plugin/src/voice_match_filter.cpp plugin/src/voice_isolation_filter.cpp core/src/vm_api.cpp tests/hoststub/obs_stub.cpp tests/hoststub/plugin_support_stub.cpp tests/host_driver.cpp -pthread -lm
+cd /workspace/scratch/819b273ed307/repo/obs_plugins && ./build/vm_host
+HOST CHECKS PASSED (stub libobs, not an OBS plugin binary)
+make: Leaving directory '/workspace/scratch/819b273ed307/repo/obs_plugins'

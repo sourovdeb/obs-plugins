@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#define VM_API_VERSION "0.5.1"
+#define VM_API_VERSION "0.6.0"
 #define VM_MAX_CHANNELS 2
 #define VM_BANDS 15
 

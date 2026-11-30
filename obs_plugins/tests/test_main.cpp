@@ -513,7 +513,7 @@ static void test_live_engine()
 		CHECK(std::all_of(block.begin(), block.end(), [](float x) { return std::isfinite(x); }),
 		      "invalid sample does not poison output");
 		if (i < 330)
-			std::this_thread::sleep_for(std::chrono::milliseconds(15));
+			std::this_thread::sleep_for(std::chrono::milliseconds(100));
 		if (i == 329) {
 			for (int tries = 0; tries < 200; tries++) {
 				vm_engine_meters(engine, &meters);

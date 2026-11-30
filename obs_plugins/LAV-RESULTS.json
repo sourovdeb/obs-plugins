@@ -1,0 +1,178 @@
+[
+  {
+    "source": "bench/lav/GainForward Examples/Scream to Whisper Astral.wav",
+    "sha256": "7b12b288f62e6b2556001cc8273767260f51c6b86899dadd8c99be71f8636146",
+    "results": {
+      "0.5.1": {
+        "exit": 0,
+        "report": {
+          "version": "0.5.1",
+          "targetLufs": -17.92,
+          "lufs": -17.952,
+          "truePeakDbtp": -3.2,
+          "ffmpegLufs": -18.0,
+          "ffmpegTruePeakDbtp": -3.2,
+          "maeDb": 4.497,
+          "residual3200Db": 0.386,
+          "residual4480Db": 4.646,
+          "makeupDb": 25.5,
+          "fit": "cascade-4",
+          "fitBands": 4,
+          "feasible": true,
+          "reason": "within 0.25 LU and at or under -2.0 dBTP"
+        }
+      },
+      "0.6.0": {
+        "exit": 0,
+        "report": {
+          "version": "0.6.0",
+          "targetLufs": -17.92,
+          "lufs": -17.952,
+          "truePeakDbtp": -3.2,
+          "ffmpegLufs": -18.0,
+          "ffmpegTruePeakDbtp": -3.2,
+          "maeDb": 4.497,
+          "residual3200Db": 0.386,
+          "residual4480Db": 4.646,
+          "makeupDb": 25.5,
+          "fit": "cascade-4",
+          "fitBands": 4,
+          "feasible": true,
+          "reason": "within 0.25 LU and at or under -2.0 dBTP"
+        }
+      }
+    }
+  },
+  {
+    "source": "bench/lav/GainForward Examples/Whisper to Scream Astral.wav",
+    "sha256": "6951c91edf1304f30ea83804bb9c290415da49c8ceabf069e9e5eadd86df42db",
+    "results": {
+      "0.5.1": {
+        "exit": 0,
+        "report": {
+          "version": "0.5.1",
+          "targetLufs": -17.92,
+          "lufs": -17.945,
+          "truePeakDbtp": -3.2,
+          "ffmpegLufs": -17.9,
+          "ffmpegTruePeakDbtp": -3.2,
+          "maeDb": 5.513,
+          "residual3200Db": 4.624,
+          "residual4480Db": 6.259,
+          "makeupDb": 22.5,
+          "fit": "regularized-8",
+          "fitBands": 8,
+          "feasible": true,
+          "reason": "within 0.25 LU and at or under -2.0 dBTP"
+        }
+      },
+      "0.6.0": {
+        "exit": 0,
+        "report": {
+          "version": "0.6.0",
+          "targetLufs": -17.92,
+          "lufs": -17.945,
+          "truePeakDbtp": -3.2,
+          "ffmpegLufs": -17.9,
+          "ffmpegTruePeakDbtp": -3.2,
+          "maeDb": 5.513,
+          "residual3200Db": 4.624,
+          "residual4480Db": 6.259,
+          "makeupDb": 22.5,
+          "fit": "regularized-8",
+          "fitBands": 8,
+          "feasible": true,
+          "reason": "within 0.25 LU and at or under -2.0 dBTP"
+        }
+      }
+    }
+  },
+  {
+    "source": "bench/lav/GainForward Examples/Whisper to Scream A10.wav",
+    "sha256": "fc06df07f3a3de2bdaf06b1eefa496ea27efdef85dbc307620c531cd024216c5",
+    "results": {
+      "0.5.1": {
+        "exit": 0,
+        "report": {
+          "version": "0.5.1",
+          "targetLufs": -17.92,
+          "lufs": -17.811,
+          "truePeakDbtp": -5.013,
+          "ffmpegLufs": -17.8,
+          "ffmpegTruePeakDbtp": -5.0,
+          "maeDb": 4.682,
+          "residual3200Db": 2.845,
+          "residual4480Db": 3.736,
+          "makeupDb": 7.0,
+          "fit": "cascade-4",
+          "fitBands": 4,
+          "feasible": true,
+          "reason": "within 0.25 LU and at or under -2.0 dBTP"
+        }
+      },
+      "0.6.0": {
+        "exit": 0,
+        "report": {
+          "version": "0.6.0",
+          "targetLufs": -17.92,
+          "lufs": -17.843,
+          "truePeakDbtp": -5.013,
+          "ffmpegLufs": -17.8,
+          "ffmpegTruePeakDbtp": -5.0,
+          "maeDb": 4.682,
+          "residual3200Db": 2.845,
+          "residual4480Db": 3.736,
+          "makeupDb": 7.0,
+          "fit": "cascade-4",
+          "fitBands": 4,
+          "feasible": true,
+          "reason": "within 0.25 LU and at or under -2.0 dBTP"
+        }
+      }
+    }
+  },
+  {
+    "source": "bench/lav/GainForward Examples/Scream to Whisper A10.wav",
+    "sha256": "7b6baf4925f4247ab6cdf545887f749641e490ca94706f594a71c6d640b1f346",
+    "results": {
+      "0.5.1": {
+        "exit": 3,
+        "report": {
+          "version": "0.5.1",
+          "targetLufs": -17.92,
+          "lufs": -18.31,
+          "truePeakDbtp": -3.2,
+          "ffmpegLufs": -18.3,
+          "ffmpegTruePeakDbtp": -3.2,
+          "maeDb": 3.91,
+          "residual3200Db": -1.105,
+          "residual4480Db": 2.258,
+          "makeupDb": 24.25,
+          "fit": "cascade-4",
+          "fitBands": 4,
+          "feasible": false,
+          "reason": "loudness error -0.38 LU exceeds 0.25 (limiter or program material). achieved -18.30 LUFS, target -17.92"
+        }
+      },
+      "0.6.0": {
+        "exit": 3,
+        "report": {
+          "version": "0.6.0",
+          "targetLufs": -17.92,
+          "lufs": -18.311,
+          "truePeakDbtp": -3.2,
+          "ffmpegLufs": -18.3,
+          "ffmpegTruePeakDbtp": -3.2,
+          "maeDb": 3.91,
+          "residual3200Db": -1.105,
+          "residual4480Db": 2.258,
+          "makeupDb": 24.25,
+          "fit": "cascade-4",
+          "fitBands": 4,
+          "feasible": false,
+          "reason": "loudness error -0.38 LU exceeds 0.25 (limiter or program material). achieved -18.30 LUFS, target -17.92"
+        }
+      }
+    }
+  }
+]
