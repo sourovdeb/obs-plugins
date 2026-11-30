@@ -1,5 +1,7 @@
 # OBS Plugins — engineering handover v0.4
 
+v0.6 adds a lav guard inside the shared core. Where this file and [docs/AGENT-HANDOVER-0.6.md](docs/AGENT-HANDOVER-0.6.md) disagree on chain order, v0.6 is current. The user manual is [docs/MANUAL.md](docs/MANUAL.md). The rest of this document still holds.
+
 ## Mission and execution
 Build two OBS filters for Windows x64: Voice Match (three sliders) and Voice Isolation (one eye toggle). Supply a Lua or Python controller and a Python offline renderer. Quality first; simplest interface; no cloud or GPU requirement. Work autonomously: inspect the machine, implement, compile, test, iterate, package and commit. Do not stop for intermediate approvals. Keep task state in `PROGRESS.md`; update after each milestone. No speculative success claims. This is a design and audit, not a released binary. The technical acceptance tests below define the product, not permission gates. Prefer one native engine shared by a CLI and OBS to duplicated DSP.
 

@@ -1,4 +1,4 @@
-# Voice Match and Voice Isolation — 0.5.0
+# Voice Match and Voice Isolation — 0.6.0
 
 This repository, [sourovdeb/obs-plugins](https://github.com/sourovdeb/obs-plugins), is the living home for these plugins.
 
@@ -6,7 +6,7 @@ Two OBS audio filters and one shared C++ core.
 
 | Filter id | What it is |
 |---|---|
-| `voice_match_h1n` | Three integer sliders: Depth 75, Presence 75, Control 45. 0 is zero correction for that group, not bypass. Loudness and the ceiling stay on. |
+| `voice_match_h1n` | Three integer sliders: Depth 75, Presence 75, Control 45. 0 is zero correction for that group, not bypass. Loudness and the ceiling stay on. 0.6 adds a lav guard on those same sliders: plosive duck and expander follow Control, a 6.8 kHz de-esser follows Presence. |
 | `voice_isolation_spectral` | One filter, no sliders. Fixed spectral speech enhancer. Not speaker separation. |
 
 OBS's eye is the host bypass. It skips the audio callback, so it also skips the sync-offset update. Stacking both filters on one source shares a single OBS sync offset: the second filter will not overwrite a non-zero offset.
@@ -66,13 +66,16 @@ Lua scripts can also be copied into `%APPDATA%\obs-studio\scripts\` and added fr
 |---|---|
 | `scripts/isolate_voice.lua` | Adds stock `noise_suppress_filter` method `rnnoise`, or removes it. Refuses to stack that on an enabled `voice_isolation_spectral`. Uses `bit.band`. Releases every source list and every `obs_get_source_by_name` reference once. |
 | `scripts/voice_match.lua` | Relearn hotkey for the native filter. Does not read audio. |
+| `scripts/voice_engine.lua` | Prefer the native filters. Stock EQ / compressor / gain / limiter only if `voice_match_h1n` is absent, and the log says APPROXIMATE. Does not read audio. |
 | `scripts/voice_match.py` | **APPROXIMATE.** Neutral stock EQ, compressor, gain and limiter, and only if the native filter is absent. Not a true-peak limiter and not an H1n match. |
 
 Load the Lua files from Tools → Scripts. Do not pass live audio through the Python script.
 
+Operator notes: [docs/MANUAL.md](docs/MANUAL.md). What changed in 0.6, and what was not listened to: [docs/AGENT-HANDOVER-0.6.md](docs/AGENT-HANDOVER-0.6.md).
+
 ## What was measured here
 
-See [validation/VALIDATION.md](validation/VALIDATION.md). Short version: the core's tests, an ASan/UBSan run, and a host link of the filter sources against a stub `obs-module.h` passed on this machine. That host binary is not an OBS plugin. No H1n / USB / headset / laptop WAV was in the handoff, so there is no claim that a real microphone was matched. No listening test. No OBS process. No 8-hour soak.
+See [validation/VALIDATION.md](validation/VALIDATION.md) for the 0.5.0 run, and [PROGRESS.md](PROGRESS.md) for the 0.6 lav checks. Short version: `make test`, `make asan`, and `make host` passed again after the lav guard. The host binary is not an OBS plugin. No lav recording was in the handoff, so there is no claim that a real microphone was matched or that it sounds like Dolby. No listening test. No OBS process. No 8-hour soak. No Windows DLL was produced in this sandbox.
 
 ## Earlier collection notes
 

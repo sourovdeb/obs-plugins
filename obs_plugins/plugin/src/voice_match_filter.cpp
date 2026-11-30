@@ -137,6 +137,7 @@ static obs_properties_t *vm_properties(void *data)
 	obs_properties_add_int_slider(p, "depth", obs_module_text("Depth"), 0, 100, 1);
 	obs_properties_add_int_slider(p, "presence", obs_module_text("Presence"), 0, 100, 1);
 	obs_properties_add_int_slider(p, "control", obs_module_text("Control"), 0, 100, 1);
+	obs_properties_add_text(p, "note", obs_module_text("Note"), OBS_TEXT_INFO);
 	obs_property_t *st = obs_properties_add_text(p, "status", obs_module_text("Status"), OBS_TEXT_INFO);
 	if (vm && vm->engine) {
 		vm_meters m{};
@@ -145,6 +146,7 @@ static obs_properties_t *vm_properties(void *data)
 		snprintf(buf, sizeof buf, "%s  short %.1f LUFS  limiter %.1f dB  makeup %.1f dB", m.state,
 			 m.short_term_lufs, m.limiter_gain_db, m.makeup_db);
 		obs_data_t *settings = obs_source_get_settings(vm->context);
+		obs_data_set_string(settings, "note", obs_module_text("LavNote"));
 		obs_data_set_string(settings, "status", buf);
 		obs_data_release(settings);
 	}

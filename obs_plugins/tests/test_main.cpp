@@ -5,6 +5,7 @@
 #include "truepeak.hpp"
 #include "analyzer.hpp"
 #include "isolation.hpp"
+#include "lav.hpp"
 #include "resample.hpp"
 
 #include <algorithm>
@@ -474,6 +475,112 @@ static void test_reference_hash_and_render()
 		CHECK(r.feasible == 1, "feasible when both gates pass");
 }
 
+static double window_rms(const std::vector<double> &y, int a, int b)
+{
+	double s = 0;
+	int n = b - a;
+	if (n <= 0)
+		return 0;
+	for (int i = a; i < b; i++)
+		s += y[i] * y[i];
+	return std::sqrt(s / n);
+}
+
+static std::vector<double> run_lav(int rate, double hz, double amp, int n, double control, double presence, int skip_pre)
+{
+	LavGuard g;
+	g.setup(rate, 1);
+	std::vector<double> y(n);
+	for (int i = 0; i < skip_pre; i++) {
+		double s[1] = {0};
+		g.plosive(s, control);
+		g.deess(s, presence);
+		g.expand(s, control);
+	}
+	for (int i = 0; i < n; i++) {
+		double s[1] = {amp * std::sin(2.0 * M_PI * hz * i / rate)};
+		g.plosive(s, control);
+		g.deess(s, presence);
+		g.expand(s, control);
+		y[i] = s[0];
+		CHECK(std::isfinite(y[i]), "lav sample finite");
+	}
+	return y;
+}
+
+static void test_lav()
+{
+	const int rate = 48000;
+	Biquad bp;
+	design_bandpass(bp, rate, 110.0, 1.2);
+	CHECK(std::fabs(biquad_mag_db(bp, rate, 110.0)) < 0.4, "bandpass peak near 0 dB");
+	CHECK(biquad_mag_db(bp, rate, 110.0 / 8.0) < -12.0, "bandpass skirt");
+
+	/* 30 ms 100 Hz burst after silence, versus the settled part of a long tone. */
+	const int burst_n = (int)(0.030 * rate);
+	auto burst_on = run_lav(rate, 100.0, 0.25, burst_n, 1.0, 0.0, rate / 10);
+	auto burst_off = run_lav(rate, 100.0, 0.25, burst_n, 0.0, 0.0, rate / 10);
+	double rb_on = window_rms(burst_on, 0, burst_n);
+	double rb_off = window_rms(burst_off, 0, burst_n);
+	double burst_db = 20.0 * std::log10(std::max(rb_on, 1e-12) / std::max(rb_off, 1e-12));
+
+	const int steady_n = (int)(0.50 * rate);
+	auto steady = run_lav(rate, 100.0, 0.25, steady_n, 1.0, 0.0, 0);
+	auto steady_dry = run_lav(rate, 100.0, 0.25, steady_n, 0.0, 0.0, 0);
+	int a = (int)(0.25 * rate);
+	double rs = window_rms(steady, a, steady_n);
+	double rd = window_rms(steady_dry, a, steady_n);
+	double steady_db = 20.0 * std::log10(std::max(rs, 1e-12) / std::max(rd, 1e-12));
+	std::printf("lav plosive burst %.2f dB, settled tone %.2f dB\n", burst_db, steady_db);
+	CHECK(burst_db < -2.5, "100 Hz burst ducked at control 100");
+	CHECK(burst_db < steady_db - 2.0, "burst reduced more than a settled 100 Hz tone");
+	CHECK(steady_db > -1.0, "settled 100 Hz tone is not held down");
+
+	auto ess_on = run_lav(rate, 7000.0, 0.20, rate / 2, 0.0, 1.0, 0);
+	auto ess_off = run_lav(rate, 7000.0, 0.20, rate / 2, 0.0, 0.0, 0);
+	int e0 = rate / 4;
+	double re_on = window_rms(ess_on, e0, rate / 2);
+	double re_off = window_rms(ess_off, e0, rate / 2);
+	double ess_db = 20.0 * std::log10(std::max(re_on, 1e-12) / std::max(re_off, 1e-12));
+	std::printf("lav de-ess 7 kHz %.2f dB\n", ess_db);
+	CHECK(ess_db < -3.0, "7 kHz reduced more at presence 100 than at 0");
+
+	/* Loud 1 kHz, then a floor 60 dB down. Control 100 should sit lower. */
+	auto floor_at = [&](double control) {
+		LavGuard g;
+		g.setup(rate, 1);
+		const int loud_n = (int)(0.30 * rate);
+		const int quiet_n = (int)(0.70 * rate);
+		std::vector<double> tail;
+		for (int i = 0; i < loud_n + quiet_n; i++) {
+			double amp = i < loud_n ? 0.1 : 0.0001;
+			double s[1] = {amp * std::sin(2.0 * M_PI * 1000.0 * i / rate)};
+			g.plosive(s, control);
+			g.deess(s, 0);
+			g.expand(s, control);
+			if (i >= loud_n + (int)(0.45 * rate))
+				tail.push_back(s[0]);
+			CHECK(std::isfinite(s[0]), "expander finite");
+		}
+		return window_rms(tail, 0, (int)tail.size());
+	};
+	double f100 = floor_at(1.0);
+	double f0 = floor_at(0.0);
+	double floor_db = 20.0 * std::log10(std::max(f100, 1e-12) / std::max(f0, 1e-12));
+	std::printf("lav expander floor %.2f dB\n", floor_db);
+	CHECK(floor_db < -4.0, "quiet floor after a tone reduced more at control 100");
+
+	LavGuard z;
+	z.setup(rate, 2);
+	for (int i = 0; i < rate / 10; i++) {
+		double s[2] = {0, 0};
+		z.plosive(s, 1);
+		z.deess(s, 1);
+		z.expand(s, 1);
+		CHECK(std::isfinite(s[0]) && std::isfinite(s[1]), "silence stays finite");
+	}
+}
+
 int main()
 {
 	std::printf("vm core %s\n", vm_version());
@@ -483,6 +590,7 @@ int main()
 	test_analyzer_numpy();
 	test_isolation_and_resampler();
 	test_reference_hash_and_render();
+	test_lav();
 	std::printf(g_fail ? "FAILED %d\n" : "ALL CHECKS PASSED\n", g_fail);
 	return g_fail ? 1 : 0;
 }

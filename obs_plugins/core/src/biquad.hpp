@@ -55,6 +55,19 @@ inline void design_peaking(Biquad &b, double fs, double f0, double q, double gai
 	b.a2 = (1.0 - alpha / A) / a0;
 }
 
+inline void design_bandpass(Biquad &b, double fs, double f0, double q)
+{
+	/* RBJ band-pass, peak gain 0 dB. Used as a detector, not a tone control. */
+	const double w0 = 2.0 * M_PI * f0 / fs;
+	const double alpha = std::sin(w0) / (2.0 * std::max(q, 0.05));
+	const double a0 = 1.0 + alpha;
+	b.b0 = alpha / a0;
+	b.b1 = 0;
+	b.b2 = -alpha / a0;
+	b.a1 = (-2.0 * std::cos(w0)) / a0;
+	b.a2 = (1.0 - alpha) / a0;
+}
+
 inline void design_highshelf(Biquad &b, double fs, double f0, double q, double gain_db)
 {
 	const double A = std::pow(10.0, gain_db / 40.0);

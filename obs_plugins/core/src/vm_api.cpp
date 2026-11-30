@@ -3,6 +3,7 @@
 #include "analyzer.hpp"
 #include "curve.hpp"
 #include "isolation.hpp"
+#include "lav.hpp"
 #include "loudness.hpp"
 #include "resample.hpp"
 #include "truepeak.hpp"
@@ -362,7 +363,8 @@ void design_eq(Biquad eq[][10], Biquad hp[], const Curve &c, int ch, int rate)
 	}
 }
 
-Rendered render_once(const float *const *in, int ch, int frames, int rate, const Curve &curve, double makeup_db)
+Rendered render_once(const float *const *in, int ch, int frames, int rate, const Curve &curve, double makeup_db,
+		     double depth_amt = 0, double presence_amt = 0, double control_amt = 0)
 {
 	Rendered r;
 	r.curve = curve;
@@ -371,22 +373,32 @@ Rendered render_once(const float *const *in, int ch, int frames, int rate, const
 	r.y[1].assign(frames, 0);
 	Biquad hp[2], eq[2][10];
 	design_eq(eq, hp, curve, ch, rate);
+	LavGuard lav;
+	lav.setup(rate, ch);
 	Compressor comp;
 	comp.setup(rate, curve.threshold_db, curve.ratio);
 	Limiter lim;
 	lim.setup(ch, rate);
 	const int L = lim.latency();
 	double g = db_to_lin(makeup_db);
+	const double d_amt = clampd(depth_amt, 0, 1);
+	const double p_amt = clampd(presence_amt, 0, 1);
+	const double c_amt = clampd(control_amt, 0, 1);
+	(void)d_amt; /* Depth still scales the solved EQ curve, not a fifth colour stage. */
 	std::vector<double> dump_l, dump_r;
 	dump_l.reserve(frames + L);
 	dump_r.reserve(frames + L);
 	auto consume = [&](const double *x) {
 		double s[2] = {x[0], ch > 1 ? x[1] : 0};
-		for (int c = 0; c < ch; c++) {
+		for (int c = 0; c < ch; c++)
 			s[c] = hp[c].process(s[c]);
+		lav.plosive(s, c_amt);
+		for (int c = 0; c < ch; c++) {
 			for (int i = 0; i < curve.n; i++)
 				s[c] = eq[c][i].process(s[c]);
 		}
+		lav.deess(s, p_amt);
+		lav.expand(s, c_amt);
 		double cg = comp.process(s, ch);
 		for (int c = 0; c < ch; c++)
 			s[c] *= cg * g;
@@ -492,6 +504,7 @@ struct vm_engine {
 	std::atomic<int> presence{75};
 	std::atomic<int> control{45};
 	std::atomic<int> relearn{0};
+	std::atomic<int> lav_reset{0};
 	std::atomic<bool> run{true};
 	std::atomic<uint32_t> seq{0};
 	std::atomic<int> locked{0};
@@ -508,6 +521,7 @@ struct vm_engine {
 	vm_log_fn log_fn = nullptr;
 
 	Biquad hp[2], eq[2][10];
+	LavGuard lav;
 	double applied[10]{};
 	int nf = 0;
 	Compressor comp;
@@ -648,6 +662,7 @@ vm_engine *vm_engine_create(int sample_rate, int channels, const char *reference
 	}
 	vm->lim.setup(channels, sample_rate);
 	vm->comp.setup(sample_rate, -20, 1);
+	vm->lav.setup(sample_rate, channels);
 	vm->in_meter.setup(channels, sample_rate);
 	vm->out_meter.setup(channels, sample_rate);
 	for (int c = 0; c < channels; c++) {
@@ -680,8 +695,10 @@ void vm_engine_set_sliders(vm_engine *vm, int depth, int presence, int control)
 
 void vm_engine_relearn(vm_engine *vm)
 {
-	if (vm)
-		vm->relearn.store(1);
+	if (!vm)
+		return;
+	vm->relearn.store(1);
+	vm->lav_reset.store(1);
 }
 
 void vm_engine_set_log(vm_engine *vm, vm_log_fn fn)
@@ -718,6 +735,8 @@ int vm_engine_process(vm_engine *vm, float *const *planes, int frames)
 {
 	if (!vm || !vm->supported)
 		return -1;
+	if (vm->lav_reset.exchange(0))
+		vm->lav.reset();
 	const int ch = vm->channels;
 	int w = vm->qw.load(std::memory_order_relaxed);
 	int r = vm->qr.load(std::memory_order_acquire);
@@ -770,12 +789,17 @@ int vm_engine_process(vm_engine *vm, float *const *planes, int frames)
 				}
 			}
 		}
+		for (int c = 0; c < ch; c++)
+			x[c] = vm->hp[c].process(x[c]);
+		vm->lav.plosive(x, ctrl);
 		for (int c = 0; c < ch; c++) {
-			double y = vm->hp[c].process(x[c]);
+			double y = x[c];
 			for (int k = 0; k < vm->nf; k++)
 				y = vm->eq[c][k].process(y);
 			x[c] = y;
 		}
+		vm->lav.deess(x, pscale);
+		vm->lav.expand(x, ctrl);
 		if (!vm->makeup_init && is_locked) {
 			double est = vm->in_meter.learn_lufs();
 			if (est > -69)
@@ -832,10 +856,13 @@ static int render_common(const Wav &w, const Reference &ref, int user, int depth
 	/* Coarse search, then a local refinement. The limiter owns the ceiling,
 	 * so every candidate is kept; we do not abort when the ceiling is touched. */
 	double best_g = 0;
-	Rendered best = render_once(in, w.ch, w.frames, w.rate, curve, 0);
+	const double d_amt = clampd(depth, 0, 100) / 100.0;
+	const double p_amt = clampd(presence, 0, 100) / 100.0;
+	const double c_amt = clampd(control, 0, 100) / 100.0;
+	Rendered best = render_once(in, w.ch, w.frames, w.rate, curve, 0, d_amt, p_amt, c_amt);
 	best_g = 0;
 	auto consider = [&](double g) {
-		Rendered r = render_once(in, w.ch, w.frames, w.rate, curve, g);
+		Rendered r = render_once(in, w.ch, w.frames, w.rate, curve, g, d_amt, p_amt, c_amt);
 		if (std::fabs(r.lufs - tgt) < std::fabs(best.lufs - tgt)) {
 			best = std::move(r);
 			best_g = g;
