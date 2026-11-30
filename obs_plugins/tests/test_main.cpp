@@ -1,6 +1,7 @@
 #include "vm_api.h"
 #include "biquad.hpp"
 #include "curve.hpp"
+#include "dynamics.hpp"
 #include "loudness.hpp"
 #include "truepeak.hpp"
 #include "analyzer.hpp"
@@ -8,11 +9,13 @@
 #include "resample.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <thread>
 #include <unistd.h>
 #include <vector>
 
@@ -474,6 +477,82 @@ static void test_reference_hash_and_render()
 		CHECK(r.feasible == 1, "feasible when both gates pass");
 }
 
+static void test_live_engine()
+{
+	Compressor knee;
+	knee.setup(48000, -20, 2, 0, 0);
+	const auto steady_gain = [&](double level) {
+		double x = db_to_lin(level);
+		double gain = 1;
+		for (int i = 0; i < 5000; i++)
+			gain = knee.process(&x, 1);
+		return lin_to_db(gain);
+	};
+	double below = steady_gain(-18.001);
+	double above = steady_gain(-17.999);
+	CHECK(std::fabs(below - above) < 0.01 && std::fabs(above + 1) < 0.01,
+	      "compressor gain is continuous through the upper knee");
+
+	constexpr int rate = 48000;
+	constexpr int count = 4800;
+	vm_engine *engine = vm_engine_create(rate, 2, nullptr, 0);
+	std::vector<float> block(count), tail;
+	float *planes[2] = {block.data(), nullptr};
+	CHECK(vm_engine_process(engine, nullptr, count) == -1, "reject null planes");
+	vm_meters meters{};
+	for (int i = 0; i < 550; i++) {
+		for (int j = 0; j < count; j++) {
+			double t = (double)(i * count + j) / rate;
+			double gate = std::fmod(t, 0.53) < 0.38 ? 1 : 0.001;
+			block[j] = (float)(0.12 * gate * (std::sin(2 * M_PI * 144 * t) +
+				0.4 * std::sin(2 * M_PI * 720 * t) + 0.16 * std::sin(2 * M_PI * 2160 * t)));
+		}
+		if (i == 42)
+			block[0] = NAN;
+		CHECK(vm_engine_process(engine, planes, count) == 0, "mono packet in the stereo mixer");
+		CHECK(std::all_of(block.begin(), block.end(), [](float x) { return std::isfinite(x); }),
+		      "invalid sample does not poison output");
+		if (i < 330)
+			std::this_thread::sleep_for(std::chrono::milliseconds(15));
+		if (i == 329) {
+			for (int tries = 0; tries < 200; tries++) {
+				vm_engine_meters(engine, &meters);
+				if (!meters.learning) break;
+				std::this_thread::sleep_for(std::chrono::milliseconds(5));
+			}
+			CHECK(!meters.learning, "representative level variation locks the live profile");
+		}
+		if (i >= 400)
+			tail.insert(tail.end(), block.begin(), block.end());
+	}
+	vm_engine_meters(engine, &meters);
+	double lufs, peak;
+	CHECK(ffmpeg_meter(tail, rate, lufs, peak), "independent meter on live engine");
+	std::printf("live engine last 15 s: %.2f LUFS, %.2f dBTP, trim %.2f dB\n", lufs, peak, meters.makeup_db);
+	CHECK(std::fabs(lufs - (-17.92)) < 1, "settled live speech-like fixture within 1 LU");
+	CHECK(peak <= -2.0, "independent live output peak below -2 dBTP");
+	CHECK(meters.fit_bands > 0, "profile installed on audio thread");
+	CHECK(meters.true_peak_dbtp >= meters.sample_peak_dbfs - 0.001, "live meter distinguishes reconstructed and sample peak");
+
+	const double gain_before_pause = meters.makeup_db;
+	for (int i = 0; i < 40; i++) {
+		std::fill(block.begin(), block.end(), 0.0f);
+		vm_engine_process(engine, planes, count);
+	}
+	vm_engine_meters(engine, &meters);
+	CHECK(meters.makeup_db == gain_before_pause, "silence holds makeup gain");
+	vm_engine_relearn(engine);
+	for (int tries = 0; tries < 200; tries++) {
+		std::fill(block.begin(), block.end(), 0.0f);
+		vm_engine_process(engine, planes, count);
+		vm_engine_meters(engine, &meters);
+		if (meters.learning && meters.fit_bands == 0) break;
+		std::this_thread::sleep_for(std::chrono::milliseconds(5));
+	}
+	CHECK(meters.learning && meters.fit_bands == 0 && meters.makeup_db == 0, "relearn resets profile and trim");
+	vm_engine_destroy(engine);
+}
+
 int main()
 {
 	std::printf("vm core %s\n", vm_version());
@@ -483,6 +562,7 @@ int main()
 	test_analyzer_numpy();
 	test_isolation_and_resampler();
 	test_reference_hash_and_render();
+	test_live_engine();
 	std::printf(g_fail ? "FAILED %d\n" : "ALL CHECKS PASSED\n", g_fail);
 	return g_fail ? 1 : 0;
 }

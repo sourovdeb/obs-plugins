@@ -2,7 +2,7 @@
 
 This is the living home for Sourov's OBS Studio plugins.
 
-Current release: **Voice Match H1n and Voice Isolation 0.5.0**. Source, build instructions, validation, and the Zoom H1n voice reference live under [`obs_plugins/`](obs_plugins/). Start with [`obs_plugins/README.md`](obs_plugins/README.md).
+Native prototype: **Voice Match H1n 0.5.1**. See [lav setup and validation](obs_plugins/README-Voice-Engine.md). Source, build instructions, validation, and the Zoom H1n voice reference live under [`obs_plugins/`](obs_plugins/). Start with [`obs_plugins/README.md`](obs_plugins/README.md).
 
 | Filter | Id | Role |
 | --- | --- | --- |

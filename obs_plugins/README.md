@@ -1,17 +1,19 @@
-# Voice Match and Voice Isolation — 0.5.0
+# Voice Match and Voice Isolation — 0.5.1
 
 This repository, [sourovdeb/obs-plugins](https://github.com/sourovdeb/obs-plugins), is the living home for these plugins.
 
-Two OBS audio filters and one shared C++ core.
+Two OBS filters. One C++ core.
+
+For the lav prototype, see [Voice Engine setup](README-Voice-Engine.md).
 
 | Filter id | What it is |
 |---|---|
 | `voice_match_h1n` | Three integer sliders: Depth 75, Presence 75, Control 45. 0 is zero correction for that group, not bypass. Loudness and the ceiling stay on. |
 | `voice_isolation_spectral` | One filter, no sliders. Fixed spectral speech enhancer. Not speaker separation. |
 
-OBS's eye is the host bypass. It skips the audio callback, so it also skips the sync-offset update. Stacking both filters on one source shares a single OBS sync offset: the second filter will not overwrite a non-zero offset.
+The OBS eye bypasses processing. Voice Match adjusts packet timestamps and preserves the source's sync setting. Avoid stacking the two development filters until A/V capture parity is measured.
 
-Output ceiling is always **−2.0 dBTP**. The default loudness target is **−17.92 LUFS** from `reference/Zoom-H1n-Voice-Reference.json` (SHA-256 `62301ba7068fb83ca90424eed8ba3f14e2be97f9c79c89f551334ace553eab68`). `--user-measurement` selects −17.70 LUFS. It does not relax the ceiling.
+Engineering target: **≤ −2.0 dBTP**. Measure encoded output separately. The default loudness target is **−17.92 LUFS** from `reference/Zoom-H1n-Voice-Reference.json` (SHA-256 `62301ba7068fb83ca90424eed8ba3f14e2be97f9c79c89f551334ace553eab68`). `--user-measurement` selects −17.70 LUFS. It does not relax the ceiling.
 
 The DSP is `core/`. The CLI and the plugin both call it. There is no second copy of the limiter or the loudness meter.
 
@@ -66,6 +68,7 @@ Lua scripts can also be copied into `%APPDATA%\obs-studio\scripts\` and added fr
 |---|---|
 | `scripts/isolate_voice.lua` | Adds stock `noise_suppress_filter` method `rnnoise`, or removes it. Refuses to stack that on an enabled `voice_isolation_spectral`. Uses `bit.band`. Releases every source list and every `obs_get_source_by_name` reference once. |
 | `scripts/voice_match.lua` | Relearn hotkey for the native filter. Does not read audio. |
+| `scripts/voice_engine.lua` | Stock-filter fallback for lav speech. See [setup](README-Voice-Engine.md). |
 | `scripts/voice_match.py` | **APPROXIMATE.** Neutral stock EQ, compressor, gain and limiter, and only if the native filter is absent. Not a true-peak limiter and not an H1n match. |
 
 Load the Lua files from Tools → Scripts. Do not pass live audio through the Python script.

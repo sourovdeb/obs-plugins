@@ -13,17 +13,17 @@ struct Compressor {
 	double attack = 0;
 	double release = 0;
 	double gain = 1;
-	int rate = 48000;
+	double gain_smooth = 0;
 
 	void setup(int fs, double thresh, double ratio_, double attack_ms = 12, double release_ms = 120,
 		   double knee = 4)
 	{
-		rate = fs;
 		threshold_db = thresh;
 		ratio = std::max(1.0, ratio_);
 		knee_db = knee;
 		attack = std::exp(-1.0 / (fs * attack_ms / 1000.0));
 		release = std::exp(-1.0 / (fs * release_ms / 1000.0));
+		gain_smooth = std::exp(-1.0 / (fs * 0.005));
 		env = 1e-8;
 		gain = 1;
 	}
@@ -43,19 +43,14 @@ struct Compressor {
 		if (ratio <= 1.001 || over <= -W * 0.5) {
 			reduction = 0;
 		} else if (over >= W * 0.5) {
-			reduction = -(over - W * 0.5) * slope;
-			/* The half-knee offset above keeps the linear region continuous
-			 * with the quadratic at the knee edge. Classic:
-			 * reduction = -slope * (over - W/2) for over > W/2, which meets
-			 * the knee formula at the boundary. */
+			reduction = -over * slope;
 		} else {
 			double xk = over + W * 0.5;
 			reduction = -slope * (xk * xk) / (2.0 * W);
 		}
 		double target = db_to_lin(reduction);
 		/* 5 ms gain smooth, still per sample. */
-		double gs = std::exp(-1.0 / (rate * 0.005));
-		gain = target + (gain - target) * gs;
+		gain = target + (gain - target) * gain_smooth;
 		return gain;
 	}
 };

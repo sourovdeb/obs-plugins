@@ -1,5 +1,12 @@
 # Progress
 
+## 2026-12-01 — Lav prototype
+
+- Audited both identical Lua uploads. Confirmed checksum against the versioned H1n reference.
+- Added Voice Engine 1.1. Stock-filter fallback and controller regression.
+- Hardened native Voice Match 0.5.1. Heap-backed analyzer, bounded learning, smooth trim, independent limiter verification, and packet timestamp compensation.
+- See [setup](README-Voice-Engine.md) and [validation handover](AGENT-HANDOVER-VOICE-ENGINE.md).
+
 ## 2026-11-26 — 0.5.0 core, filters, scripts
 
 Shipped from this Linux sandbox (g++ 12.2, no CMake, no libobs, no Visual Studio):

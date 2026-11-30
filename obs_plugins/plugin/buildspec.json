@@ -38,7 +38,7 @@
     },
     "name": "voice-match-h1n",
     "displayName": "Voice Match H1n",
-    "version": "0.5.0",
+    "version": "0.5.1",
     "author": "Sourov Deb",
     "website": "https://github.com/sourovdeb/resolve-audio",
     "email": "sourovdeb.is@gmail.com"
