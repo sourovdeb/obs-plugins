@@ -8,12 +8,11 @@ Downloaded four Sound Devices lav recordings. Compared 0.5.1 and 0.6.0. Both pas
 
 Additional speech tests added noise/clipping. They established no fidelity improvement. SI-SDR penalizes EQ and phase. It cannot establish listening preference. No listening verdict was obtained. The user's lav remains untested. Windows OBS capture remains untested.
 
-The execution environment became unavailable. This update documents deployment requirements. Windows build and DSP tests passed. Run 46648912192 produced voice-match-windows.
-Source commit f7f8bf1719f9d515095d15e853d09c8bc2707bbb.
-Artifact ID 15488902300.
-Archive SHA256 bbd918917b8770a06fa4c5f63a163b0f735f6cfeeb9a427c0669d64bc05fc6ff.
-Download https://github.com/sourovdeb/obs-plugins/actions/runs/46648912192/artifacts/15488902300
-This build predates manifest packaging. The subsequent workflow adds that packaging.
+The execution environment became unavailable. This update documents deployment requirements. Windows build and DSP tests passed. Run 46649587417 produced voice-match-windows.
+Source commit 3abec6d91985b68d9ec43b57902fd2dca81007c2.
+Artifact ID 15489127535.
+Download https://github.com/sourovdeb/obs-plugins/actions/runs/46649587417/artifacts/15489127535
+This build includes manifest packaging. Check BUILD-MANIFEST.json after extracting.
 Windows runtime loading remains unverified.
 
 See validation/MOCK-COMPARISON-2026-12-01.md and validation/QUALITY-COMPARISON-2026-12-01.md.
@@ -186,3 +185,10 @@ https://obsproject.com/kb/noise-suppression-filter
 https://obsproject.com/kb/compressor-filter
 https://obsproject.com/kb/limiter-filter
 https://dolbyon.dolby.io/hc/en-us/articles/18150353136015-What-audio-effects-does-Dolby-On-apply-to-my-recordings
+
+## Assessment verification
+
+Read validation/ASSESSMENT-VERIFICATION-2026-12-01.md.
+Feature expansion pauses for acceptance.
+Fix reproduced defects during testing.
+Use packaged installation for user deployment.
