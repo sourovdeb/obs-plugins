@@ -6,6 +6,11 @@ No companion server is required.
 No Python installation is required.
 No binary plugin is required.
 
+AI is optional here.
+OBS runs the show.
+AI may prepare episodes.
+AI may review recordings.
+
 Windows OBS is the target.
 Hardware setup remains on your computer.
 OBS runtime remains unverified here.
@@ -32,6 +37,7 @@ OBS runtime remains unverified here.
 | `docs/ACCEPTANCE.md` | Rehearsal; measurements; rollback |
 | `docs/AUDIT.md` | Attachment findings; implementation limits |
 | `docs/SOURCES.md` | Documentation and release links |
+| `docs/visual-examples.md` | Visual and Mermaid examples |
 | `examples/rundown.csv` | Production examples |
 | `tests/` | Policy and adapter tests |
 
@@ -77,6 +83,9 @@ Audio quality needs recording tests.
 
 Privacy remains available throughout.
 It never starts a stream.
+
+See [visual-examples.md](docs/visual-examples.md).
+It shows the scene flows.
 
 ## Validation
 
