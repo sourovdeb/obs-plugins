@@ -1,0 +1,2 @@
+# Verification
+Python syntax passed. Loopback HTTP server and CLI exercised for tutorial, teaching and reading decks: initial hidden state, next, previous, clear, repeat, mark, jump, control/overlay HTTP responses. Travel deck passed equivalent direct HTTP checks. No OBS instance, Windows runtime, browser rendering, global hotkey binding, audio input, actual GPU load or plugin integration tested here. Agent must complete acceptance tests in AGENT.md. Cue text rendering and timing are prototype behaviors, not certified production results.
