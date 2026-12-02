@@ -5,36 +5,53 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 P = argparse.ArgumentParser(); P.add_argument('--episode', default='episodes/tutorial.json'); P.add_argument('--port', type=int, default=8765)
 A = P.parse_args(); deck=json.loads((ROOT/A.episode).read_text(encoding='utf-8'))
-KINDS={'chapter','keyword','fact','question','answer','diagram','clear','title','move','privacy'}
-state={'i':-1,'token':secrets.token_hex(16),'start':time.time(),'log':ROOT/'cue-events.jsonl'}
-lock=threading.Lock()
-def log(e):
- with lock:
-  with state['log'].open('a',encoding='utf-8') as f: f.write(json.dumps({'t':time.time(),'wall':round(time.time()-state['start'],3),**e})+'\n')
-def apply(act,idx=None):
- with lock:
-  n=len(deck['cues']); i=state['i']
-  if act=='next': i=min(i+1,n-1)
-  elif act=='prev': i=max(i-1,-1)
-  elif act=='clear': i=-1
-  elif act=='show': i=min(max(idx or 0,0),n-1)
-  elif act=='jump': i=min(max(idx or 0,0),n-1)
-  elif act=='mark': log({'action':'mark','i':i}); return {'ok':True,'i':i}
-  else: return {'ok':False}
-  state['i']=i; c=deck['cues'][i] if i>=0 else None
-  log({'action':act,'i':i,'kind':c.get('kind') if c else None}); return {'ok':True,'i':i,'cue':c}
-class H(BaseHTTPRequestHandler):
- def _send(self,code,body,ctype='application/json'):
-  b=body.encode() if isinstance(body,str) else json.dumps(body).encode(); self.send_response(code); self.send_header('Content-Type',ctype); self.send_header('Content-Length',str(len(b))); self.send_header('Cache-Control','no-store'); self.end_headers(); self.wfile.write(b)
- def do_GET(self):
-  if self.path=='/deck': self._send(200,{'token':state['token'],'title':deck.get('title'),'cues':deck['cues'],'i':state['i']})
-  elif self.path=='/overlay': self._send(200,(ROOT/'overlay.html').read_text(encoding='utf-8'),'text/html')
-  elif self.path=='/control': self._send(200,(ROOT/'control.html').read_text(encoding='utf-8'),'text/html')
-  else: self._send(404,{'ok':False})
- def do_POST(self):
-  if self.path!='/cue': self._send(404,{'ok':False}); return
-  if self.headers.get('X-Cue-Token')!=state['token']: self._send(403,{'ok':False}); return
-  ln=int(self.headers.get('Content-Length',0)); data=json.loads(self.rfile.read(ln) or b'{}')
-  self._send(200,apply(data.get('action'),data.get('index')))
- def log_message(self,*_): pass
-print(f'OBS cue deck on http://127.0.0.1:{A.port}  episode={A.episode}  cues={len(deck["cues"])}'); ThreadingHTTPServer(('127.0.0.1',A.port),H).serve_forever()
+KINDS={'chapter','keyword','definition','contrast','sequence','diagram','question','quote','character','location','result'}
+assert deck['theme'] in {'tutorial','teaching','reading','travel'}
+assert isinstance(deck['cues'],list) and deck['cues']
+for c in deck['cues']:
+    assert c['kind'] in KINDS and isinstance(c['title'],str) and len(c['title'])<=100
+    assert isinstance(c.get('body',[]),list) and len(c.get('body',[]))<=4
+    assert all(isinstance(s,str) and len(s)<=140 for s in c.get('body',[]))
+    assert 0<=c.get('seconds',0)<=120
+    assert c.get('side','left') in {'left','right','center'}
+lock=threading.Lock(); start=time.monotonic(); run=secrets.token_hex(6); index=-1; revision=0; expires=0; visible=False; log=ROOT/'cue-events.jsonl'; token=secrets.token_urlsafe(24)
+def snapshot():
+    return {'run':run,'revision':revision,'index':index,'visible':visible and (not expires or time.monotonic()<expires),'cue':deck['cues'][index] if index>=0 else None,'theme':deck['theme']}
+class Handler(BaseHTTPRequestHandler):
+    def respond(self, status, data, mime='application/json'):
+        if not isinstance(data,bytes): data=json.dumps(data,ensure_ascii=False).encode()
+        self.send_response(status); self.send_header('Content-Type',mime); self.send_header('Content-Length',str(len(data))); self.send_header('Cache-Control','no-store'); self.send_header('X-Content-Type-Options','nosniff'); self.end_headers(); self.wfile.write(data)
+    def host_ok(self): return self.headers.get('Host') in (f'127.0.0.1:{A.port}',f'localhost:{A.port}')
+    def do_GET(self):
+        if not self.host_ok(): return self.respond(403,{'error':'host'})
+        path=self.path.split('?')[0]
+        if path in ('/','/control','/overlay'):
+            name='overlay.html' if path=='/overlay' else 'control.html'; return self.respond(200,(ROOT/name).read_bytes(),'text/html; charset=utf-8')
+        if path=='/deck': return self.respond(200,{'title':deck['title'],'cues':deck['cues'],'token':token})
+        if path=='/state':
+            with lock: return self.respond(200,snapshot())
+        return self.respond(404,{'error':'not found'})
+    def do_POST(self):
+        global index,revision,expires,visible
+        if not self.host_ok() or self.headers.get('X-Cue-Token')!=token: return self.respond(403,{'error':'token/host'})
+        if self.path!='/cue': return self.respond(404,{'error':'not found'})
+        try:
+            n=int(self.headers.get('Content-Length','0')); assert 0<n<=1024
+            req=json.loads(self.rfile.read(n)); action=req['action']
+            with lock:
+                if action=='next': target=min(index+1,len(deck['cues'])-1)
+                elif action=='prev': target=max(index-1,0)
+                elif action=='show': target=max(index,0)
+                elif action=='jump': target=req['index']; assert type(target) is int and 0<=target<len(deck['cues'])
+                elif action in ('clear','mark'): target=index
+                else: raise ValueError('action')
+                if action!='mark':
+                    index=target; revision+=1; visible=action!='clear'
+                    sec=deck['cues'][index].get('seconds',0) if visible else 0; expires=time.monotonic()+sec if sec else 0
+                with log.open('a',encoding='utf-8') as f: f.write(json.dumps({'run':run,'wall_epoch':time.time(),'controller_elapsed_s':round(time.monotonic()-start,3),'action':action,'index':index,'title':deck['cues'][index]['title'] if index>=0 else None},ensure_ascii=False)+'\n')
+                return self.respond(200,snapshot())
+        except (ValueError,TypeError,KeyError,AssertionError): return self.respond(400,{'error':'invalid action'})
+    def log_message(self,fmt,*args): pass
+if __name__=='__main__':
+    print(f'Control: http://127.0.0.1:{A.port}/control\nOverlay: http://127.0.0.1:{A.port}/overlay',flush=True)
+    ThreadingHTTPServer(('127.0.0.1',A.port),Handler).serve_forever()
