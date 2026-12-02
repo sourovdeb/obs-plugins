@@ -1,0 +1,17 @@
+episode,beat,operator_action,scene,graphic,hold,prepared_asset
+teaching,Introduce tense,Next,06 Board,Present perfect,4 seconds,Example deck
+teaching,Give example,Next,06 Board,I've lived here,Until Next,Example sentence
+teaching,Ask CCQ,Next,06 Board,Do I still live here?,Until answer,Prepared question
+teaching,Confirm meaning,Next,06 Board,Yes.,Until Next,Prepared answer
+teaching,Contrast usage,Next,06 Board,Two columns,Until Clear,Prepared comparison
+tutorial,Introduce task,Next,03 Screen Camera,Photograph workflow,4 seconds,Application window
+tutorial,Show photograph,Next,02 Screen,Choose the photograph,5 seconds,User photograph
+tutorial,Inspect detail,Next,04 Detail,Inspect the texture,5 seconds,Measured crop
+tutorial,Compare output,Next,05 Compare,Before and after,4 seconds,Two actual images
+reading,Introduce passage,Next,07 Reading,King Lear,4 seconds,Verified edition
+reading,Begin Lear,Next,07 Reading,Lear,3 seconds,Verified passage
+reading,Begin Cordelia,Next,07 Reading,Cordelia,3 seconds,Verified passage
+travel,Introduce location,Next,08 Travel,Florence,4 seconds,User footage
+travel,Walking passage,Next,08 Travel,A walk through Florence,4 seconds,Prepared footage
+all,Interruption,Privacy,00 Privacy,None,Until Resume,None
+all,Return,Resume then Open microphone,Previous scene,None,Until Next,None

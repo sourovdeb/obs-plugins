@@ -1,0 +1,25 @@
+name: OBS Native Studio policy tests
+on:
+  push:
+    paths:
+      - 'obs-native-studio/**'
+      - '.github/workflows/obs-native-studio-tests.yml'
+  pull_request:
+    paths:
+      - 'obs-native-studio/**'
+      - '.github/workflows/obs-native-studio-tests.yml'
+permissions:
+  contents: read
+jobs:
+  lua:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install LuaJIT
+        run: sudo apt-get update && sudo apt-get install -y luajit
+      - name: Check Lua syntax
+        run: luajit -e "assert(loadfile('obs-native-studio/studio.lua'))"
+      - name: Check cue policy
+        run: luajit obs-native-studio/tests/core_test.lua obs-native-studio/
+      - name: Check simulated OBS adapter
+        run: luajit obs-native-studio/tests/adapter_test.lua obs-native-studio/

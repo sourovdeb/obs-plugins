@@ -1,0 +1,5 @@
+show-marks.tsv
+*.mkv
+*.mp4
+backups/
+local-exports/
